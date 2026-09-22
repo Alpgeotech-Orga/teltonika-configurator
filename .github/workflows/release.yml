@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+
+      - run: uv sync
+
+      - run: uv run pyinstaller telco.spec --noconfirm
+
+      - name: Zip dist/telco
+        shell: pwsh
+        run: Compress-Archive -Path dist/telco/* -DestinationPath telco-windows.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: telco-windows.zip
+          generate_release_notes: true
