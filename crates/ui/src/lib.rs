@@ -230,7 +230,16 @@ impl TelcoApp {
                     }
                     self.scan.local_subnets = list;
                 }
-                Msg::Scan(result) => self.scan.finish(result),
+                Msg::Scan(result) => {
+                    // Remember the /24 of every router found, so the next scan offers it as a suggestion.
+                    if let Ok((found, _)) = &result {
+                        for (ip, _) in found {
+                            let o = ip.octets();
+                            commands.push(Command::AddCidrToHistory(format!("{}.{}.{}.0/24", o[0], o[1], o[2])));
+                        }
+                    }
+                    self.scan.finish(result);
+                }
                 Msg::File(Some(path)) => self.wg.load(path),
                 Msg::File(None) => {}
                 Msg::Probe { host, result } => {
