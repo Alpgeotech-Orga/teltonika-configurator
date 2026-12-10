@@ -8,6 +8,7 @@ use telco_core::scan::{parse_target, suggested_range};
 use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
 
+use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 pub(crate) struct ScanUi {
@@ -96,14 +97,7 @@ impl WgUi {
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::new()
-        .fill(Color32::from_rgb(25, 118, 210))
-        .inner_margin(6.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(text.to_owned()).color(Color32::WHITE));
-        });
-    ui.add_space(6.0);
+    skin::info(ui, text);
 }
 
 fn error_label(ui: &mut egui::Ui, text: &str) {
@@ -148,12 +142,12 @@ impl TelcoApp {
                     ui.label(r.device_name.as_deref().unwrap_or("?"));
                     ui.label(r.mac.as_deref().unwrap_or("?"));
                     if ui
-                        .selectable_label(active, if active { "Aktiv" } else { "Aktivieren" })
+                        .add(skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active))
                         .clicked()
                     {
                         commands.push(Command::SelectRouter(r.host.clone()));
                     }
-                    if ui.button("Entfernen").clicked() {
+                    if ui.skin_button("Entfernen").clicked() {
                         commands.push(Command::RemoveRouter(r.host.clone()));
                     }
                     ui.end_row();
@@ -169,7 +163,7 @@ impl TelcoApp {
             ui.text_edit_singleline(&mut self.manual_user).labelled_by(label.id);
             let host = self.manual_host.trim().to_owned();
             if ui
-                .add_enabled(!host.is_empty(), egui::Button::new("Hinzufügen"))
+                .add_enabled(!host.is_empty(), skin::button("Hinzufügen").primary())
                 .clicked()
             {
                 let user = if self.manual_user.trim().is_empty() {
@@ -225,7 +219,7 @@ impl TelcoApp {
                 .labelled_by(label.id);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui
-                .add_enabled(!self.scan.running, egui::Button::new("Scannen"))
+                .add_enabled(!self.scan.running, skin::button("Scannen").primary())
                 .clicked()
                 || enter)
                 && !self.scan.running
@@ -233,7 +227,7 @@ impl TelcoApp {
                 self.start_scan(&ctx, commands);
             }
             if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>()
-                && ui.button("Direkt hinzufügen").clicked()
+                && ui.skin_button("Direkt hinzufügen").clicked()
             {
                 self.scan.adding = Some((ip, String::new(), "admin".into()));
             }
@@ -248,7 +242,7 @@ impl TelcoApp {
         ui.horizontal_wrapped(|ui| {
             ui.label("Vorschläge:");
             for cidr in self.scan_suggestions() {
-                if ui.button(&cidr).clicked() {
+                if ui.skin_button(&cidr).clicked() {
                     self.scan.target = if parse_target(&cidr).is_ok() {
                         cidr.clone()
                     } else if let Ok((s, e)) = suggested_range(&cidr) {
@@ -314,7 +308,10 @@ impl TelcoApp {
             ui.horizontal(|ui| {
                 ui.label(format!("{ip}   ({mac})"));
                 let known = self.state.router(&ip.to_string()).is_some();
-                if ui.button(if known { "Aktivieren" } else { "Hinzufügen…" }).clicked() {
+                if ui
+                    .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
+                    .clicked()
+                {
                     if known {
                         commands.push(Command::SelectRouter(ip.to_string()));
                     } else {
@@ -333,7 +330,7 @@ impl TelcoApp {
             ui.horizontal(|ui| {
                 let label = ui.label("Benutzer");
                 ui.text_edit_singleline(&mut user).labelled_by(label.id);
-                add = ui.button("Hinzufügen und aktivieren").clicked();
+                add = ui.add(skin::button("Hinzufügen und aktivieren").primary()).clicked();
             });
             if add {
                 let name = if user.trim().is_empty() { "admin" } else { user.trim() };
@@ -378,10 +375,7 @@ impl TelcoApp {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!running, egui::Button::new("Aktualisieren (F5)"))
-                .clicked()
-            {
+            if ui.add_enabled(!running, skin::button("Aktualisieren (F5)")).clicked() {
                 self.request(Action::Status, &ctx);
             }
             ui.checkbox(&mut self.auto_refresh, "Automatisch alle 10 s");
@@ -416,7 +410,7 @@ impl TelcoApp {
                 .add(egui::TextEdit::singleline(&mut self.wg.path).desired_width(360.0))
                 .labelled_by(label.id);
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Durchsuchen…").clicked() {
+            if ui.skin_button("Durchsuchen…").clicked() {
                 self.spawn(&ctx, || {
                     Msg::File(
                         rfd::FileDialog::new()
@@ -426,7 +420,7 @@ impl TelcoApp {
                     )
                 });
             }
-            if ui.button("Laden").clicked() || enter {
+            if ui.skin_button("Laden").clicked() || enter {
                 self.wg.load(PathBuf::from(self.wg.path.trim()));
             }
         });
@@ -456,7 +450,7 @@ impl TelcoApp {
         }
         let running = matches!(self.wg.result, Job::Running);
         let ready = name_error.is_none() && !self.wg.peer.trim().is_empty() && !running;
-        if ui.add_enabled(ready, egui::Button::new("Einspielen")).clicked() {
+        if ui.add_enabled(ready, skin::button("Einspielen").primary()).clicked() {
             self.request(Action::Import, ctx);
         }
         match &self.wg.result {

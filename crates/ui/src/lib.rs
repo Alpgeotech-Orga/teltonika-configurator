@@ -1,6 +1,7 @@
 //! The egui interface. All persistent state changes go through [`telco_core::Command`].
 
 mod screens;
+mod skin;
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -9,7 +10,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use telco_core::{Command, State, Theme};
+use skin::UiExt;
+use telco_core::{Command, State};
 use telco_router::client::{Done, Target, run_session};
 use telco_router::ops::{self, Status};
 use telco_update::{Config, Updater, UreqHttp};
@@ -122,7 +124,7 @@ impl TelcoApp {
         }
     }
 
-    /// Restores the saved state, if any, applies its theme and, if allowed, looks for an update.
+    /// Restores the saved state, if any, applies the skin and, if allowed, looks for an update.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         #[allow(clippy::unwrap_or_default)] // `State::new()` enables update checks, `default()` does not.
         let state = cc
@@ -130,7 +132,7 @@ impl TelcoApp {
             .and_then(|storage| storage.get_string(STORAGE_KEY))
             .map(|text| State::from_json(&text))
             .unwrap_or_else(State::new);
-        apply_theme(&cc.egui_ctx, state.theme);
+        skin::apply(&cc.egui_ctx);
 
         let config = Config {
             repo: telco_core::UPDATE_REPO,
@@ -288,22 +290,28 @@ impl TelcoApp {
         let mut commands = Vec::new();
         self.handle_messages(&mut commands);
 
-        egui::Panel::bottom("active-router").show(ui, |ui| self.show_active_router(ui));
+        egui::Panel::bottom("active-router")
+            .frame(skin::backdrop_frame(8.0))
+            .show(ui, |ui| self.show_active_router(ui));
         egui::Panel::left("menu")
             .resizable(false)
             .show(ui, |ui| self.show_menu(ui));
-        egui::CentralPanel::default().show(ui, |ui| match self.screen {
-            Screen::Routers => self.show_routers(ui, &mut commands),
-            Screen::Scan => self.show_scan(ui, &mut commands),
-            Screen::Status => self.show_status(ui),
-            Screen::Wireguard => self.show_wireguard(ui),
-        });
+        egui::CentralPanel::default()
+            .frame(skin::backdrop_frame(12.0))
+            .show(ui, |ui| {
+                skin::card(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    match self.screen {
+                        Screen::Routers => self.show_routers(ui, &mut commands),
+                        Screen::Scan => self.show_scan(ui, &mut commands),
+                        Screen::Status => self.show_status(ui),
+                        Screen::Wireguard => self.show_wireguard(ui),
+                    }
+                });
+            });
         self.show_password_prompt(ui.ctx());
 
         for command in commands {
-            if let Command::SetTheme(theme) = command {
-                apply_theme(ui.ctx(), theme);
-            }
             self.state.apply(command);
         }
         // After the commands: the router just added is the active one now.
@@ -333,46 +341,32 @@ impl TelcoApp {
             (Screen::Routers, "Letzte Verbindungen"),
             (Screen::Scan, "Router scannen"),
         ] {
-            if ui.selectable_label(self.screen == screen, name).clicked() {
+            if ui
+                .add(skin::button(name).selected(self.screen == screen).wide())
+                .clicked()
+            {
                 self.go(screen, &ctx);
             }
         }
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Router-Befehle").strong());
         for (screen, name) in [(Screen::Status, "Status"), (Screen::Wireguard, "WireGuard importieren")] {
-            if ui.selectable_label(self.screen == screen, name).clicked() {
+            if ui
+                .add(skin::button(name).selected(self.screen == screen).wide())
+                .clicked()
+            {
                 self.go(screen, &ctx);
             }
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.weak(format!("Version {}", telco_core::version()));
             self.show_updates(ui);
-            self.show_theme(ui);
         });
-    }
-
-    fn show_theme(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            for (theme, name) in [
-                (Theme::System, "System"),
-                (Theme::Light, "Hell"),
-                (Theme::Dark, "Dunkel"),
-            ] {
-                if ui.selectable_label(self.state.theme == theme, name).clicked() {
-                    chosen = Some(theme);
-                }
-            }
-        });
-        if let Some(theme) = chosen {
-            apply_theme(ui.ctx(), theme);
-            self.state.apply(Command::SetTheme(theme));
-        }
     }
 
     /// The bar at the bottom: which router every action goes to.
     fn show_active_router(&self, ui: &mut egui::Ui) {
-        let (text, fill) = match self.state.active_router() {
+        let (text, lamp) = match self.state.active_router() {
             Some(r) => (
                 format!(
                     "Aktiver Router:  {}   IP: {}   MAC: {}",
@@ -380,17 +374,14 @@ impl TelcoApp {
                     r.host,
                     r.mac.as_deref().unwrap_or("?")
                 ),
-                egui::Color32::from_rgb(76, 175, 80),
+                skin::LAMP_GREEN,
             ),
             None => (
                 "Kein aktiver Router — unter 'Letzte Verbindungen' oder 'Router scannen' einen auswählen.".to_owned(),
-                egui::Color32::from_rgb(255, 152, 0),
+                skin::LAMP_AMBER,
             ),
         };
-        egui::Frame::new().fill(fill).inner_margin(6.0).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(text).strong().color(egui::Color32::BLACK));
-        });
+        skin::display(ui, lamp, &text);
     }
 
     fn show_password_prompt(&mut self, ctx: &egui::Context) {
@@ -414,8 +405,8 @@ impl TelcoApp {
             }
             ui.weak("Wird nur im Arbeitsspeicher gehalten, nie gespeichert.");
             ui.horizontal(|ui| {
-                ok |= ui.button("OK").clicked();
-                cancel |= ui.button("Abbrechen").clicked();
+                ok |= ui.add(skin::button("OK").primary()).clicked();
+                cancel |= ui.skin_button("Abbrechen").clicked();
             });
         });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -440,7 +431,7 @@ impl TelcoApp {
         match &status {
             U::Unavailable(_) => {}
             U::UpToDate | U::Idle | U::Failed(_) => {
-                if ui.button("Nach Updates suchen").clicked() {
+                if ui.skin_button("Nach Updates suchen").clicked() {
                     self.updater.check();
                 }
             }
@@ -451,7 +442,7 @@ impl TelcoApp {
                 });
             }
             U::Available { version, .. } => {
-                if ui.button(format!("Auf {version} aktualisieren")).clicked() {
+                if ui.skin_button(format!("Auf {version} aktualisieren")).clicked() {
                     self.updater.download(true);
                 }
             }
@@ -462,7 +453,7 @@ impl TelcoApp {
                 });
             }
             U::Ready { version } => {
-                if ui.button(format!("Neustart für Update auf {version}")).clicked() {
+                if ui.skin_button(format!("Neustart für Update auf {version}")).clicked() {
                     restart = true;
                 }
             }
@@ -494,17 +485,13 @@ impl TelcoApp {
     }
 }
 
-fn apply_theme(ctx: &egui::Context, theme: Theme) {
-    ctx.set_theme(match theme {
-        Theme::System => egui::ThemePreference::System,
-        Theme::Light => egui::ThemePreference::Light,
-        Theme::Dark => egui::ThemePreference::Dark,
-    });
-}
-
 impl eframe::App for TelcoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        skin::clear_color()
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

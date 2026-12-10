@@ -9,16 +9,6 @@ pub mod wireguard;
 
 use serde::{Deserialize, Serialize};
 
-/// Which colour scheme the window uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Theme {
-    /// Follow the operating system.
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
 /// A known router. The password is never part of it: it is asked for and kept in RAM only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -70,7 +60,6 @@ impl RouterEntry {
 /// Everything the user can do. The UI turns clicks into these; it never edits [`State`] directly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    SetTheme(Theme),
     SetCheckUpdatesAtStart(bool),
     /// Adds a router, or updates the one with the same host (name, device data and last
     /// connection of the existing entry stay).
@@ -101,7 +90,6 @@ pub const MAX_CIDR_HISTORY: usize = 5;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    pub theme: Theme,
     /// Look for a newer version once at start. On by default; the user can turn it off.
     pub check_updates_at_start: bool,
     pub routers: Vec<RouterEntry>,
@@ -130,7 +118,6 @@ impl State {
     /// Runs one command.
     pub fn apply(&mut self, command: Command) {
         match command {
-            Command::SetTheme(theme) => self.theme = theme,
             Command::SetCheckUpdatesAtStart(on) => self.check_updates_at_start = on,
             Command::UpsertRouter(new) => match self.routers.iter_mut().find(|r| r.host == new.host) {
                 Some(old) => {
@@ -269,7 +256,6 @@ mod tests {
     #[test]
     fn saved_state_loads_back_unchanged() {
         let mut s = with_router();
-        s.apply(Command::SetTheme(Theme::Light));
         s.apply(Command::SetScanRange {
             start: "a".into(),
             end: "b".into(),

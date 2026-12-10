@@ -2,7 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use telco_core::{Command, RouterEntry, Theme};
+use telco_core::{Command, RouterEntry};
 use telco_ui::{Screen, TelcoApp};
 
 fn harness() -> Harness<'static, TelcoApp> {
@@ -17,8 +17,6 @@ fn every_menu_entry_is_reachable_by_its_visible_label() {
         "Router scannen",
         "Status",
         "WireGuard importieren",
-        "Hell",
-        "Dunkel",
     ] {
         // The first screen shows its heading too, so a label may appear more than once.
         assert!(h.get_all_by_label(label).next().is_some(), "missing {label}");
@@ -56,14 +54,6 @@ fn the_scan_screen_offers_known_router_subnets() {
     h.run();
     h.get_by_label("192.168.50.0/24");
     h.get_by_label("Scannen");
-}
-
-#[test]
-fn picking_a_theme_changes_the_state() {
-    let mut h = harness();
-    h.get_by_label("Dunkel").click();
-    h.run();
-    assert_eq!(h.state().state.theme, Theme::Dark);
 }
 
 #[test]
