@@ -294,6 +294,7 @@ impl TelcoApp {
             .frame(skin::backdrop_frame(8.0))
             .show(ui, |ui| self.show_active_router(ui));
         egui::Panel::left("menu")
+            .frame(skin::sidebar_frame())
             .resizable(false)
             .show(ui, |ui| self.show_menu(ui));
         egui::CentralPanel::default()
@@ -333,26 +334,26 @@ impl TelcoApp {
     }
 
     fn show_menu(&mut self, ui: &mut egui::Ui) {
-        ui.set_min_width(190.0);
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Router-Verwaltung").strong());
+        ui.set_min_width(200.0);
+        skin::brand(ui);
+        skin::nav_title(ui, "Router-Verwaltung");
         let ctx = ui.ctx().clone();
         for (screen, name) in [
             (Screen::Routers, "Letzte Verbindungen"),
             (Screen::Scan, "Router scannen"),
         ] {
             if ui
-                .add(skin::button(name).selected(self.screen == screen).wide())
+                .add(skin::button(name).selected(self.screen == screen).nav())
                 .clicked()
             {
                 self.go(screen, &ctx);
             }
         }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Router-Befehle").strong());
+        skin::nav_title(ui, "Router-Befehle");
         for (screen, name) in [(Screen::Status, "Status"), (Screen::Wireguard, "WireGuard importieren")] {
             if ui
-                .add(skin::button(name).selected(self.screen == screen).wide())
+                .add(skin::button(name).selected(self.screen == screen).nav())
                 .clicked()
             {
                 self.go(screen, &ctx);
@@ -374,11 +375,11 @@ impl TelcoApp {
                     r.host,
                     r.mac.as_deref().unwrap_or("?")
                 ),
-                skin::LAMP_GREEN,
+                skin::GREEN,
             ),
             None => (
                 "Kein aktiver Router — unter 'Letzte Verbindungen' oder 'Router scannen' einen auswählen.".to_owned(),
-                skin::LAMP_AMBER,
+                skin::AMBER,
             ),
         };
         skin::display(ui, lamp, &text);

@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 use telco_core::scan::{parse_target, suggested_range};
 use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
@@ -114,7 +114,7 @@ fn value(block: &telco_core::wireguard::Block, key: &str) -> String {
 
 impl TelcoApp {
     pub(crate) fn show_routers(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
-        ui.heading("Letzte Verbindungen");
+        skin::heading(ui, "Letzte Verbindungen");
         hint(
             ui,
             "Router auswählen, der für alle Aktionen gilt. Passwörter werden nie gespeichert.",
@@ -131,7 +131,7 @@ impl TelcoApp {
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
                 for title in ["Zeitpunkt", "IP", "User", "Gerät", "MAC", "", ""] {
-                    ui.label(RichText::new(title).strong());
+                    ui.label(skin::column(title));
                 }
                 ui.end_row();
                 for r in routers {
@@ -154,27 +154,28 @@ impl TelcoApp {
                 }
             });
 
-        ui.separator();
-        ui.label(RichText::new("Von Hand hinzufügen").strong());
-        ui.horizontal(|ui| {
-            let label = ui.label("IP / Host");
-            ui.text_edit_singleline(&mut self.manual_host).labelled_by(label.id);
-            let label = ui.label("Benutzer");
-            ui.text_edit_singleline(&mut self.manual_user).labelled_by(label.id);
-            let host = self.manual_host.trim().to_owned();
-            if ui
-                .add_enabled(!host.is_empty(), skin::button("Hinzufügen").primary())
-                .clicked()
-            {
-                let user = if self.manual_user.trim().is_empty() {
-                    "admin"
-                } else {
-                    self.manual_user.trim()
-                };
-                commands.push(Command::UpsertRouter(RouterEntry::new(&host, user, None)));
-                commands.push(Command::SelectRouter(host));
-                self.manual_host.clear();
-            }
+        ui.add_space(8.0);
+        skin::section(ui, "Von Hand hinzufügen", |ui| {
+            ui.horizontal(|ui| {
+                let label = ui.label("IP / Host");
+                ui.text_edit_singleline(&mut self.manual_host).labelled_by(label.id);
+                let label = ui.label("Benutzer");
+                ui.text_edit_singleline(&mut self.manual_user).labelled_by(label.id);
+                let host = self.manual_host.trim().to_owned();
+                if ui
+                    .add_enabled(!host.is_empty(), skin::button("Hinzufügen").primary())
+                    .clicked()
+                {
+                    let user = if self.manual_user.trim().is_empty() {
+                        "admin"
+                    } else {
+                        self.manual_user.trim()
+                    };
+                    commands.push(Command::UpsertRouter(RouterEntry::new(&host, user, None)));
+                    commands.push(Command::SelectRouter(host));
+                    self.manual_host.clear();
+                }
+            });
         });
     }
 
@@ -205,7 +206,7 @@ impl TelcoApp {
     }
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
-        ui.heading("Router scannen");
+        skin::heading(ui, "Router scannen");
         hint(
             ui,
             "Sucht per ARP nach Teltonika-Routern (max. 1024 Adressen, nur im lokalen Netz). Erlaubt: 10.0.0.0/24, 10.0.0.1-50, 10.0.0.1-10.0.1.20 oder eine einzelne IP.",
@@ -349,7 +350,7 @@ impl TelcoApp {
     }
 
     pub(crate) fn show_status(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Status");
+        skin::heading(ui, "Status");
         hint(
             ui,
             "Firmware, Interfaces und WireGuard-Konfiguration. RutOS liefert keinen Live-Tunnelstatus über die REST-API.",
@@ -394,7 +395,7 @@ impl TelcoApp {
     }
 
     pub(crate) fn show_wireguard(&mut self, ui: &mut egui::Ui) {
-        ui.heading("WireGuard importieren");
+        skin::heading(ui, "WireGuard importieren");
         hint(
             ui,
             "Eine .conf-Datei (wg-quick) als Interface und Peers auf den Router einspielen. Ein vorhandener Tunnel-Name wird nie überschrieben.",
@@ -461,7 +462,7 @@ impl TelcoApp {
                 });
             }
             Job::Done(msg) => {
-                ui.colored_label(Color32::from_rgb(76, 175, 80), format!("Fertig: {msg}"));
+                ui.colored_label(skin::GREEN, format!("Fertig: {msg}"));
             }
             Job::Failed(why) => error_label(ui, why),
             Job::Idle => {}
@@ -470,42 +471,44 @@ impl TelcoApp {
 }
 
 fn show_conf_preview(ui: &mut egui::Ui, conf: &WgConf) {
-    ui.label(RichText::new("Interface").strong());
-    egui::Grid::new("wg-iface").num_columns(2).show(ui, |ui| {
-        let i = &conf.interface;
-        for (label, text) in [
-            ("PrivateKey", "gesetzt".to_owned()),
-            ("Address", value(i, "address")),
-            ("ListenPort", value(i, "listenport")),
-            ("DNS", value(i, "dns")),
-        ] {
-            ui.label(label);
-            ui.label(text);
-            ui.end_row();
-        }
-    });
-    for (n, peer) in conf.peers.iter().enumerate() {
-        ui.add_space(6.0);
-        ui.label(RichText::new(format!("Peer {}", n + 1)).strong());
-        egui::Grid::new(("wg-peer", n)).num_columns(2).show(ui, |ui| {
+    skin::section(ui, "Interface", |ui| {
+        egui::Grid::new("wg-iface").num_columns(2).show(ui, |ui| {
+            let i = &conf.interface;
             for (label, text) in [
-                ("PublicKey", value(peer, "publickey")),
-                ("AllowedIPs", value(peer, "allowedips")),
-                ("Endpoint", value(peer, "endpoint")),
-                ("PersistentKeepalive", value(peer, "persistentkeepalive")),
-                (
-                    "PresharedKey",
-                    if peer.get("presharedkey").is_some_and(|k| !k.is_empty()) {
-                        "gesetzt".into()
-                    } else {
-                        "-".into()
-                    },
-                ),
+                ("PrivateKey", "gesetzt".to_owned()),
+                ("Address", value(i, "address")),
+                ("ListenPort", value(i, "listenport")),
+                ("DNS", value(i, "dns")),
             ] {
                 ui.label(label);
                 ui.label(text);
                 ui.end_row();
             }
+        });
+    });
+    for (n, peer) in conf.peers.iter().enumerate() {
+        ui.add_space(6.0);
+        skin::section(ui, &format!("Peer {}", n + 1), |ui| {
+            egui::Grid::new(("wg-peer", n)).num_columns(2).show(ui, |ui| {
+                for (label, text) in [
+                    ("PublicKey", value(peer, "publickey")),
+                    ("AllowedIPs", value(peer, "allowedips")),
+                    ("Endpoint", value(peer, "endpoint")),
+                    ("PersistentKeepalive", value(peer, "persistentkeepalive")),
+                    (
+                        "PresharedKey",
+                        if peer.get("presharedkey").is_some_and(|k| !k.is_empty()) {
+                            "gesetzt".into()
+                        } else {
+                            "-".into()
+                        },
+                    ),
+                ] {
+                    ui.label(label);
+                    ui.label(text);
+                    ui.end_row();
+                }
+            });
         });
     }
 }
@@ -515,83 +518,86 @@ fn dash(items: &[String]) -> String {
 }
 
 fn show_status_tables(ui: &mut egui::Ui, status: &telco_router::ops::Status) {
-    ui.label(RichText::new("Firmware").strong());
-    egui::Grid::new("fw").num_columns(2).show(ui, |ui| {
-        for (k, v) in [
-            ("Version", &status.firmware.version),
-            ("Build Date", &status.firmware.build_date),
-            ("Kernel", &status.firmware.kernel),
-        ] {
-            ui.label(k);
-            ui.label(if v.is_empty() { "-" } else { v });
-            ui.end_row();
-        }
-    });
-    ui.add_space(8.0);
-    ui.label(RichText::new("Interfaces").strong());
-    egui::Grid::new("ifaces").striped(true).show(ui, |ui| {
-        for t in ["Name", "Status", "Proto", "Typ", "IP-Adressen"] {
-            ui.label(RichText::new(t).strong());
-        }
-        ui.end_row();
-        for i in &status.interfaces {
-            ui.label(&i.name);
-            if i.up {
-                ui.colored_label(Color32::from_rgb(76, 175, 80), "up");
-            } else {
-                ui.colored_label(ui.visuals().error_fg_color, "down");
-            }
-            ui.label(&i.proto);
-            ui.label(&i.kind);
-            ui.label(dash(&i.ips));
-            ui.end_row();
-        }
-    });
-    ui.add_space(8.0);
-    ui.label(RichText::new("WireGuard (Konfiguration)").strong());
-    if status.wireguard.is_empty() {
-        ui.label("Keine WireGuard-Interfaces.");
-    }
-    egui::Grid::new("wg").striped(true).show(ui, |ui| {
-        for t in [
-            "Interface",
-            "Aktiv",
-            "Adressen",
-            "Port",
-            "Peer",
-            "Allowed IPs",
-            "Endpoint",
-        ] {
-            ui.label(RichText::new(t).strong());
-        }
-        ui.end_row();
-        for w in &status.wireguard {
-            let peers: Vec<_> = if w.peers.is_empty() {
-                vec![None]
-            } else {
-                w.peers.iter().map(Some).collect()
-            };
-            for (n, peer) in peers.into_iter().enumerate() {
-                let first = n == 0;
-                ui.label(if first { w.id.as_str() } else { "" });
-                ui.label(if first {
-                    if w.enabled { "ja" } else { "nein" }
-                } else {
-                    ""
-                });
-                ui.label(if first { dash(&w.addresses) } else { String::new() });
-                ui.label(if first { w.listen_port.as_str() } else { "" });
-                ui.label(peer.map_or("-", |p| p.id.as_str()));
-                ui.label(peer.map_or("-".into(), |p| dash(&p.allowed_ips)));
-                ui.label(peer.map_or("-", |p| {
-                    if p.endpoint.is_empty() {
-                        "-"
-                    } else {
-                        p.endpoint.as_str()
-                    }
-                }));
+    skin::section(ui, "Firmware", |ui| {
+        egui::Grid::new("fw").num_columns(2).show(ui, |ui| {
+            for (k, v) in [
+                ("Version", &status.firmware.version),
+                ("Build Date", &status.firmware.build_date),
+                ("Kernel", &status.firmware.kernel),
+            ] {
+                ui.label(k);
+                ui.label(if v.is_empty() { "-" } else { v });
                 ui.end_row();
             }
+        });
+    });
+    ui.add_space(8.0);
+    skin::section(ui, "Interfaces", |ui| {
+        egui::Grid::new("ifaces").striped(true).show(ui, |ui| {
+            for t in ["Name", "Status", "Proto", "Typ", "IP-Adressen"] {
+                ui.label(skin::column(t));
+            }
+            ui.end_row();
+            for i in &status.interfaces {
+                ui.label(&i.name);
+                if i.up {
+                    skin::badge(ui, "up", skin::GREEN);
+                } else {
+                    skin::badge(ui, "down", skin::RED);
+                }
+                ui.label(&i.proto);
+                ui.label(&i.kind);
+                ui.label(dash(&i.ips));
+                ui.end_row();
+            }
+        });
+    });
+    ui.add_space(8.0);
+    skin::section(ui, "WireGuard (Konfiguration)", |ui| {
+        if status.wireguard.is_empty() {
+            ui.label("Keine WireGuard-Interfaces.");
         }
+        egui::Grid::new("wg").striped(true).show(ui, |ui| {
+            for t in [
+                "Interface",
+                "Aktiv",
+                "Adressen",
+                "Port",
+                "Peer",
+                "Allowed IPs",
+                "Endpoint",
+            ] {
+                ui.label(skin::column(t));
+            }
+            ui.end_row();
+            for w in &status.wireguard {
+                let peers: Vec<_> = if w.peers.is_empty() {
+                    vec![None]
+                } else {
+                    w.peers.iter().map(Some).collect()
+                };
+                for (n, peer) in peers.into_iter().enumerate() {
+                    let first = n == 0;
+                    ui.label(if first { w.id.as_str() } else { "" });
+                    ui.label(if first {
+                        if w.enabled { "ja" } else { "nein" }
+                    } else {
+                        ""
+                    });
+                    ui.label(if first { dash(&w.addresses) } else { String::new() });
+                    ui.label(if first { w.listen_port.as_str() } else { "" });
+                    ui.label(peer.map_or("-", |p| p.id.as_str()));
+                    ui.label(peer.map_or("-".into(), |p| dash(&p.allowed_ips)));
+                    ui.label(peer.map_or("-", |p| {
+                        if p.endpoint.is_empty() {
+                            "-"
+                        } else {
+                            p.endpoint.as_str()
+                        }
+                    }));
+                    ui.end_row();
+                }
+            }
+        });
     });
 }
