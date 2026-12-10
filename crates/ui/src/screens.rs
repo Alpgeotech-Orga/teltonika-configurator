@@ -8,7 +8,7 @@ use telco_core::scan::suggested_range;
 use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
 
-use crate::{Action, Job, Msg, TelcoApp};
+use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 pub(crate) struct ScanUi {
     pub start: String,
@@ -297,6 +297,7 @@ impl TelcoApp {
                     Some(mac),
                 )));
                 commands.push(Command::SelectRouter(ip.to_string()));
+                self.probe_after_frame = true;
                 self.scan.adding = None;
             } else {
                 self.scan.adding = Some((ip, mac, user));
@@ -314,14 +315,30 @@ impl TelcoApp {
             ui.label("Kein aktiver Router.");
             return;
         }
+        let ctx = ui.ctx().clone();
+        let running = matches!(self.status, Job::Running);
+        let f5 = ui.input(|i| i.key_pressed(egui::Key::F5));
+        // Automatic refresh only with a known password, so it never pops up a prompt by itself.
+        let due = self.auto_refresh
+            && self
+                .state
+                .active_router()
+                .is_some_and(|r| self.passwords.contains_key(&r.host))
+            && self.status_requested.is_none_or(|t| t.elapsed() >= AUTO_REFRESH);
+        if !running && (f5 || due) {
+            self.request(Action::Status, &ctx);
+        }
+        if self.auto_refresh {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!matches!(self.status, Job::Running), egui::Button::new("Aktualisieren"))
+                .add_enabled(!running, egui::Button::new("Aktualisieren (F5)"))
                 .clicked()
             {
-                let ctx = ui.ctx().clone();
                 self.request(Action::Status, &ctx);
             }
+            ui.checkbox(&mut self.auto_refresh, "Automatisch alle 10 s");
             if matches!(self.status, Job::Running) {
                 ui.spinner();
                 ui.label("Lade…");

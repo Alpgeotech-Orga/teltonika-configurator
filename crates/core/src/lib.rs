@@ -191,8 +191,8 @@ pub const UPDATE_REPO: &str = "Alpgeotech-Orga/teltonika-configurator";
 /// Ed25519 public key that update payloads must be signed with (`cargo xtask keygen` prints it).
 /// All zeros would keep updates off.
 pub const UPDATE_PUBLIC_KEY: [u8; 32] = [
-    239, 222, 154, 119, 111, 249, 168, 227, 209, 41, 206, 33, 158, 222, 87, 239, 162, 131, 83, 94, 173, 248, 80, 25, 94,
-    18, 144, 175, 77, 62, 42, 181,
+    239, 222, 154, 119, 111, 249, 168, 227, 209, 41, 206, 33, 158, 222, 87, 239, 162, 131, 83, 94, 173, 248, 80, 25,
+    94, 18, 144, 175, 77, 62, 42, 181,
 ];
 
 /// The version this build reports for `--version` and the About line.

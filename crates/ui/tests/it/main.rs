@@ -65,3 +65,16 @@ fn picking_a_theme_changes_the_state() {
     h.run();
     assert_eq!(h.state().state.theme, Theme::Dark);
 }
+
+#[test]
+fn the_status_screen_offers_a_refresh_by_button_f5_and_a_timer() {
+    let mut h = harness();
+    h.state_mut()
+        .state
+        .apply(Command::UpsertRouter(RouterEntry::new("192.168.1.1", "admin", None)));
+    h.state_mut().state.apply(Command::SelectRouter("192.168.1.1".into()));
+    h.get_by_label("Status").click();
+    h.run();
+    h.get_by_label_contains("Aktualisieren (F5)");
+    h.get_by_label_contains("Automatisch alle 10 s");
+}

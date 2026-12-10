@@ -7,6 +7,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use telco_core::{Command, State, Theme};
 use telco_router::client::{Done, Target, run_session};
@@ -15,6 +16,8 @@ use telco_update::{Config, Updater, UreqHttp};
 
 /// Key under which eframe stores the persisted [`State`].
 const STORAGE_KEY: &str = "telco.state";
+/// How often the status refreshes itself while its screen is open.
+const AUTO_REFRESH: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -29,6 +32,8 @@ pub enum Screen {
 enum Action {
     Status,
     Import,
+    /// Just log in once, so the device name and MAC get recorded.
+    Probe,
 }
 
 /// A background job that is running, finished or failed.
@@ -53,6 +58,10 @@ enum Msg {
         result: Result<Done<()>, telco_router::Error>,
     },
     File(Option<PathBuf>),
+    Probe {
+        host: String,
+        result: Result<Done<()>, telco_router::Error>,
+    },
 }
 
 struct PasswordPrompt {
@@ -75,6 +84,11 @@ pub struct TelcoApp {
     manual_user: String,
     scan: screens::ScanUi,
     status: Job<Status>,
+    /// When the status was last requested; drives the automatic refresh.
+    status_requested: Option<Instant>,
+    auto_refresh: bool,
+    /// Set by a screen that wants the active router contacted once (e.g. after adding it).
+    probe_after_frame: bool,
     wg: screens::WgUi,
 }
 
@@ -101,6 +115,9 @@ impl TelcoApp {
             manual_user: "admin".into(),
             scan,
             status: Job::Idle,
+            status_requested: None,
+            auto_refresh: true,
+            probe_after_frame: false,
             wg: screens::WgUi::default(),
         }
     }
@@ -172,8 +189,15 @@ impl TelcoApp {
         };
         let host = router.host.clone();
         match action {
+            Action::Probe => {
+                self.spawn(ctx, move || Msg::Probe {
+                    host,
+                    result: run_session(&target, &password, |_| Ok(())),
+                });
+            }
             Action::Status => {
                 self.status = Job::Running;
+                self.status_requested = Some(Instant::now());
                 self.spawn(ctx, move || Msg::Status {
                     host,
                     result: run_session(&target, &password, ops::fetch_status),
@@ -202,6 +226,10 @@ impl TelcoApp {
                 Msg::Scan(result) => self.scan.finish(result),
                 Msg::File(Some(path)) => self.wg.load(path),
                 Msg::File(None) => {}
+                Msg::Probe { host, result } => {
+                    // A failure is not shown here: the first real action reports it.
+                    let _ = self.settle(&host, result, commands);
+                }
                 Msg::Status { host, result } => {
                     self.status = match self.settle(&host, result, commands) {
                         Ok(status) => Job::Done(status),
@@ -272,6 +300,10 @@ impl TelcoApp {
                 apply_theme(ui.ctx(), theme);
             }
             self.state.apply(command);
+        }
+        // After the commands: the router just added is the active one now.
+        if std::mem::take(&mut self.probe_after_frame) {
+            self.request(Action::Probe, &ui.ctx().clone());
         }
     }
 
