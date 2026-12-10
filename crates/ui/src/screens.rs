@@ -4,15 +4,15 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use egui::{Color32, RichText};
-use telco_core::scan::suggested_range;
+use telco_core::scan::{parse_target, suggested_range};
 use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
 
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 pub(crate) struct ScanUi {
-    pub start: String,
-    pub end: String,
+    /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
+    pub target: String,
     pub running: bool,
     pub results: Option<Vec<(Ipv4Addr, String)>>,
     pub method: Option<telco_router::scan::Method>,
@@ -26,10 +26,12 @@ pub(crate) struct ScanUi {
 
 impl ScanUi {
     pub fn new(state: &State) -> Self {
-        let (start, end) = state.scan_range.clone().unwrap_or_default();
+        let target = match state.scan_range.clone().unwrap_or_default() {
+            (start, end) if end.trim().is_empty() => start,
+            (start, end) => format!("{}-{}", start.trim(), end.trim()),
+        };
         Self {
-            start,
-            end,
+            target,
             running: false,
             results: None,
             method: None,
@@ -212,33 +214,50 @@ impl TelcoApp {
         ui.heading("Router scannen");
         hint(
             ui,
-            "Sucht per ARP nach Teltonika-Routern (max. 1024 Adressen, nur im lokalen Netz). Ein Klick auf einen Vorschlag füllt nur die Felder.",
+            "Sucht per ARP nach Teltonika-Routern (max. 1024 Adressen, nur im lokalen Netz). Erlaubt: 10.0.0.0/24, 10.0.0.1-50, 10.0.0.1-10.0.1.20 oder eine einzelne IP.",
         );
 
-        ui.label("Vorschläge");
-        ui.horizontal_wrapped(|ui| {
-            for cidr in self.scan_suggestions() {
-                if ui.button(&cidr).clicked()
-                    && let Ok((s, e)) = suggested_range(&cidr)
-                {
-                    (self.scan.start, self.scan.end) = (s.to_string(), e.to_string());
-                    commands.push(Command::AddCidrToHistory(cidr));
-                }
-            }
-        });
+        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            let label = ui.label("Start-IP");
-            let a = ui.text_edit_singleline(&mut self.scan.start).labelled_by(label.id);
-            let label = ui.label("End-IP (optional)");
-            let b = ui.text_edit_singleline(&mut self.scan.end).labelled_by(label.id);
-            let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let label = ui.label("Netzwerk");
+            let field = ui
+                .add(egui::TextEdit::singleline(&mut self.scan.target).desired_width(260.0))
+                .labelled_by(label.id);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui
                 .add_enabled(!self.scan.running, egui::Button::new("Scannen"))
                 .clicked()
                 || enter)
                 && !self.scan.running
             {
-                self.start_scan(ui.ctx(), commands);
+                self.start_scan(&ctx, commands);
+            }
+            if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>()
+                && ui.button("Direkt hinzufügen").clicked()
+            {
+                self.scan.adding = Some((ip, String::new(), "admin".into()));
+            }
+        });
+        match parse_target(&self.scan.target) {
+            Ok(hosts) => {
+                ui.weak(format!("{} Adresse(n)", hosts.len()));
+            }
+            Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
+            Err(_) => {}
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Vorschläge:");
+            for cidr in self.scan_suggestions() {
+                if ui.button(&cidr).clicked() {
+                    self.scan.target = if parse_target(&cidr).is_ok() {
+                        cidr.clone()
+                    } else if let Ok((s, e)) = suggested_range(&cidr) {
+                        format!("{s}-{e}")
+                    } else {
+                        continue;
+                    };
+                    commands.push(Command::AddCidrToHistory(cidr));
+                }
             }
         });
 
@@ -261,10 +280,11 @@ impl TelcoApp {
             error_label(ui, why);
         }
         self.show_scan_results(ui, commands);
+        self.show_adding(ui, commands);
     }
 
     fn start_scan(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
-        let (start, end) = (self.scan.start.trim().to_owned(), self.scan.end.trim().to_owned());
+        let (start, end) = (self.scan.target.trim().to_owned(), String::new());
         self.scan.running = true;
         self.scan.error = None;
         self.scan.results = None;
@@ -303,6 +323,9 @@ impl TelcoApp {
                 }
             });
         }
+    }
+
+    fn show_adding(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         if let Some((ip, mac, mut user)) = self.scan.adding.clone() {
             ui.separator();
             ui.label(format!("{ip} hinzufügen"));
@@ -317,7 +340,7 @@ impl TelcoApp {
                 commands.push(Command::UpsertRouter(RouterEntry::new(
                     &ip.to_string(),
                     name,
-                    Some(mac),
+                    (!mac.is_empty()).then_some(mac),
                 )));
                 commands.push(Command::SelectRouter(ip.to_string()));
                 self.probe_after_frame = true;

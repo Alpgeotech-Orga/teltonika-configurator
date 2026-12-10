@@ -56,21 +56,38 @@ pub fn suggested_range(cidr: &str) -> Result<(Ipv4Addr, Ipv4Addr), ScanError> {
     Ok((hosts[0], hosts[hosts.len() - 1]))
 }
 
-/// Hosts to scan. `start` may be a CIDR block (`10.0.0.0/24`, `end` is then ignored); an empty `end`
-/// scans just `start`.
-pub fn hosts_in_range(start: &str, end: &str) -> Result<Vec<Ipv4Addr>, ScanError> {
-    if let Some((_, prefix)) = start.trim().split_once('/') {
+/// What to scan, as typed by the user: a CIDR block (`10.0.0.0/24`), a single IP (`10.0.0.3`) or a
+/// range (`10.0.0.1-50` or `10.0.0.1-10.0.1.20`).
+pub fn parse_target(text: &str) -> Result<Vec<Ipv4Addr>, ScanError> {
+    let text = text.trim();
+    if let Some((_, prefix)) = text.split_once('/') {
         // Reject huge blocks before allocating them.
-        if let Ok(p @ 0..=32) = prefix.parse::<u32>() {
+        if let Ok(p @ 0..=32) = prefix.trim().parse::<u32>() {
             let count = 1u64 << (32 - p);
             if count > MAX_SCAN_HOSTS as u64 + 2 {
                 return Err(ScanError::TooLarge(count));
             }
         }
-        return cidr_hosts(start);
+        return cidr_hosts(text);
     }
-    let end = if end.trim().is_empty() { start } else { end };
-    let (s, e) = (u32::from(parse_ip(start)?), u32::from(parse_ip(end)?));
+    let Some((first, last)) = text.split_once('-') else {
+        return Ok(vec![parse_ip(text)?]);
+    };
+    let first = parse_ip(first)?;
+    let last = last.trim();
+    // `10.0.0.1-50` shortens the last octet only.
+    let last = match last.parse::<u8>() {
+        Ok(octet) => {
+            let o = first.octets();
+            Ipv4Addr::new(o[0], o[1], o[2], octet)
+        }
+        Err(_) => parse_ip(last)?,
+    };
+    range_hosts(first, last)
+}
+
+fn range_hosts(first: Ipv4Addr, last: Ipv4Addr) -> Result<Vec<Ipv4Addr>, ScanError> {
+    let (s, e) = (u32::from(first), u32::from(last));
     if e < s {
         return Err(ScanError::Reversed);
     }
@@ -79,6 +96,15 @@ pub fn hosts_in_range(start: &str, end: &str) -> Result<Vec<Ipv4Addr>, ScanError
         return Err(ScanError::TooLarge(count));
     }
     Ok((s..=e).map(Ipv4Addr::from).collect())
+}
+
+/// Hosts to scan. An empty `end` means `start` is a [`parse_target`] expression; otherwise `start`
+/// and `end` are the two ends of a range.
+pub fn hosts_in_range(start: &str, end: &str) -> Result<Vec<Ipv4Addr>, ScanError> {
+    if end.trim().is_empty() {
+        return parse_target(start);
+    }
+    range_hosts(parse_ip(start)?, parse_ip(end)?)
 }
 
 /// `(ip, mac)` pairs from `arp -a` (Windows) or `arp -an` (Linux/macOS); MACs lower-case with `-`.
@@ -181,6 +207,12 @@ mod tests {
         ));
         assert!(matches!(hosts_in_range("x", "10.0.0.1"), Err(ScanError::BadIp(_))));
         assert_eq!(hosts_in_range("10.0.0.3/24", "").unwrap().len(), 254);
+        assert_eq!(parse_target("10.0.0.1-50").unwrap().len(), 50);
+        assert_eq!(parse_target(" 10.0.0.250 - 10.0.1.2 ").unwrap().len(), 9);
+        assert_eq!(parse_target("10.0.0.9").unwrap(), vec![Ipv4Addr::new(10, 0, 0, 9)]);
+        assert_eq!(parse_target("10.0.0.9-3"), Err(ScanError::Reversed));
+        assert!(parse_target("10.0.0.1-").is_err());
+        assert!(parse_target("").is_err());
         assert_eq!(
             hosts_in_range("10.0.0.3", "").unwrap(),
             vec![Ipv4Addr::new(10, 0, 0, 3)]

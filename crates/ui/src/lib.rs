@@ -222,7 +222,12 @@ impl TelcoApp {
     fn handle_messages(&mut self, commands: &mut Vec<Command>) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Subnets(list) => self.scan.local_subnets = list,
+                Msg::Subnets(list) => {
+                    if self.scan.target.trim().is_empty() {
+                        self.scan.target = list.first().cloned().unwrap_or_default();
+                    }
+                    self.scan.local_subnets = list;
+                }
                 Msg::Scan(result) => self.scan.finish(result),
                 Msg::File(Some(path)) => self.wg.load(path),
                 Msg::File(None) => {}
