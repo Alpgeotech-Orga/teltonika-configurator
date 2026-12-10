@@ -1,45 +1,45 @@
 # TelCo (Teltonika Configurator)
 
-Desktop-Tool zur Remote-Konfiguration von Teltonika-Routern (RutOS), in Rust mit egui. Neubau des
-Python-Tools `teltonika-configurator` auf Basis von [evergreen-ui](https://github.com/roggiii/evergreen-ui):
-UI-freie Logik, dünne UI-Schicht, Tests, ein lokaler CI-Befehl, Installer, signierte Auto-Updates.
+Desktop tool for configuring Teltonika routers (RutOS) remotely, written in Rust with egui. A rebuild of
+the Python tool `teltonika-configurator` on top of [evergreen-ui](https://github.com/roggiii/evergreen-ui):
+UI-free logic, a thin UI layer, tests, one local CI command, installers and signed auto-updates.
 
-## Funktionen
+## Features
 
-- **Letzte Verbindungen**: bekannte Router, aktiver Router (gilt für alle Aktionen), Handeingabe.
-  MAC und Gerätename (z.B. RUT260) werden nach der ersten Verbindung automatisch ergänzt.
-- **Router scannen**: echter ARP-Scan (`pnet`) über einen Start-/Ende-IP-Bereich, max. 1024 Adressen,
-  Vorschläge aus eigenen Subnetzen, zuletzt gescannten Bereichen und Subnetzen bekannter Router.
-  Treffer nach Teltonika-MAC-Präfix `20:97:27` und `00:1E:42`.
-- **Status**: Firmware, Interfaces, WireGuard-Konfiguration (RutOS liefert per REST keinen Live-Tunnelstatus).
-- **WireGuard importieren**: `.conf` laden, Vorschau ohne Router-Kontakt, Instanz- und Peer-Name wählbar.
-  Existiert der Instanz-Name schon am Router, wird abgebrochen und **nichts überschrieben**.
-- **Passwörter werden nie gespeichert**: Abfrage pro Router einmal je Sitzung, nur im Arbeitsspeicher.
+- **Recent connections**: known routers, the active router (used by all actions), manual entry.
+  MAC and device name (e.g. RUT260) are filled in automatically after the first connection.
+- **Scan for routers**: a real ARP scan (`pnet`) over a start/end IP range, at most 1024 addresses.
+  Suggestions come from your own subnets, recently scanned ranges and the subnets of known routers.
+  Hits are matched by the Teltonika MAC prefixes `20:97:27` and `00:1E:42`.
+- **Status**: firmware, interfaces and WireGuard configuration (RutOS offers no live tunnel status over REST).
+- **Import WireGuard**: load a `.conf`, preview it without contacting the router, choose instance and peer name.
+  If the instance name already exists on the router, the import is aborted and **nothing is overwritten**.
+- **Passwords are never stored**: asked once per router and session, kept in memory only.
 
-## Aufbau
+## Layout
 
-| Pfad | Inhalt |
+| Path | Contents |
 |---|---|
-| `crates/core` | Zustand und `Command`s, `.conf`-Parser und Payloads, Scan-Logik (Adressbereiche, ARP-/ipconfig-Parser). Kennt weder UI noch Netzwerk. |
-| `crates/router` | RutOS-REST-Client (`ureq`, selbstsigniertes Zertifikat erlaubt), Router-Operationen hinter einem `Api`-Trait (Tests mit Fake-Router), ARP-Scan. |
-| `crates/ui` | Die egui-Oberfläche. Der Zustand ändert sich nur über `Command`. |
-| `crates/update` | Signierter Self-Updater (aus evergreen-ui). |
-| `apps/telco` | Die ausführbare App. |
+| `crates/core` | State and `Command`s, `.conf` parser and payloads, scan logic (address ranges, ARP/ipconfig parsers). Knows neither UI nor network. |
+| `crates/router` | RutOS REST client (`ureq`, self-signed certificates allowed), router operations behind an `Api` trait (tested with a fake router), ARP scan. |
+| `crates/ui` | The egui interface. State changes only through `Command`. |
+| `crates/update` | Signed self-updater (from evergreen-ui). |
+| `apps/telco` | The executable app. |
 | `xtask` | `cargo xtask ci`, `keygen`, `update-payload`. |
 
-## Entwicklung
+## Development
 
 ```sh
 cargo run -p telco
 cargo xtask ci        # fmt --check, clippy -D warnings, test
 ```
 
-**Windows**: Zum Bauen wird `Packet.lib` aus dem [Npcap SDK](https://npcap.com/#download) gebraucht
-(Ordner `Lib\x64` in die Umgebungsvariable `LIB`). Zum Laufen braucht der ARP-Scan die
-[Npcap](https://npcap.com)-Runtime; ohne sie fällt TelCo auf Ping-Sweep + `arp -a` zurück.
+**Windows**: building needs `Packet.lib` from the [Npcap SDK](https://npcap.com/#download) (put its
+`Lib\x64` folder into the `LIB` environment variable). At run time the ARP scan needs the
+[Npcap](https://npcap.com) runtime; without it TelCo falls back to a ping sweep plus `arp -a`.
 
-## Updates einrichten
+## Setting up updates
 
-`UPDATE_REPO` in `crates/core/src/lib.rs` steht auf `owner/telco` (Updates aus). Eigenes Repo eintragen,
-`cargo xtask keygen <datei>` ausführen, den öffentlichen Schlüssel als `UPDATE_PUBLIC_KEY` einsetzen und den
-privaten als GitHub-Secret `EVERGREEN_UPDATE_KEY` hinterlegen. Release: `git tag v0.1.0 && git push --tags`.
+`UPDATE_REPO` in `crates/core/src/lib.rs` points at the repository that hosts the releases. Run
+`cargo xtask keygen <file>`, put the public key into `UPDATE_PUBLIC_KEY` and store the private key as the
+GitHub secret `EVERGREEN_UPDATE_KEY`. To release: `git tag v0.1.0 && git push --tags`.

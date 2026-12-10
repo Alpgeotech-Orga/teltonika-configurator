@@ -186,13 +186,13 @@ impl State {
 /// GitHub repository (`owner/name`) that releases are published to and updates are read from.
 /// Change this to your repository before the first release; updates stay off while it starts
 /// with `owner/`.
-pub const UPDATE_REPO: &str = "owner/telco";
+pub const UPDATE_REPO: &str = "Alpgeotech-Orga/teltonika-configurator";
 
 /// Ed25519 public key that update payloads must be signed with (`cargo xtask keygen` prints it).
 /// All zeros would keep updates off.
 pub const UPDATE_PUBLIC_KEY: [u8; 32] = [
-    26, 174, 117, 154, 208, 202, 232, 234, 73, 10, 45, 68, 28, 121, 181, 218, 104, 28, 21, 80, 203, 128, 139, 180, 133,
-    166, 116, 253, 105, 128, 230, 229,
+    239, 222, 154, 119, 111, 249, 168, 227, 209, 41, 206, 33, 158, 222, 87, 239, 162, 131, 83, 94, 173, 248, 80, 25, 94,
+    18, 144, 175, 77, 62, 42, 181,
 ];
 
 /// The version this build reports for `--version` and the About line.
