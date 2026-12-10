@@ -11,6 +11,9 @@ use telco_core::{Command, RouterEntry, State};
 use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
+/// Limits offered as buttons next to the limit field: 264 addresses and the default.
+const LIMIT_PRESETS: [usize; 2] = [264, telco_core::scan::DEFAULT_SCAN_LIMIT];
+
 pub(crate) struct ScanUi {
     /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
     pub target: String,
@@ -264,6 +267,15 @@ impl TelcoApp {
                     .suffix(" Adressen"),
             )
             .labelled_by(label.id);
+            // One click for the usual sizes; the one in use is shown pressed.
+            for preset in LIMIT_PRESETS {
+                if ui
+                    .add(skin::button(preset.to_string()).selected(self.scan.limit == preset))
+                    .clicked()
+                {
+                    self.scan.limit = preset;
+                }
+            }
             if self.scan.limit != before {
                 commands.push(Command::SetScanLimit(self.scan.limit));
             }
