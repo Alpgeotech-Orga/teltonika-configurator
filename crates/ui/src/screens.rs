@@ -229,7 +229,7 @@ impl TelcoApp {
         ui.horizontal(|ui| {
             let label = ui.label("Start-IP");
             let a = ui.text_edit_singleline(&mut self.scan.start).labelled_by(label.id);
-            let label = ui.label("End-IP");
+            let label = ui.label("End-IP (optional)");
             let b = ui.text_edit_singleline(&mut self.scan.end).labelled_by(label.id);
             let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui

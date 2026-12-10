@@ -56,7 +56,20 @@ pub fn suggested_range(cidr: &str) -> Result<(Ipv4Addr, Ipv4Addr), ScanError> {
     Ok((hosts[0], hosts[hosts.len() - 1]))
 }
 
+/// Hosts to scan. `start` may be a CIDR block (`10.0.0.0/24`, `end` is then ignored); an empty `end`
+/// scans just `start`.
 pub fn hosts_in_range(start: &str, end: &str) -> Result<Vec<Ipv4Addr>, ScanError> {
+    if let Some((_, prefix)) = start.trim().split_once('/') {
+        // Reject huge blocks before allocating them.
+        if let Ok(p @ 0..=32) = prefix.parse::<u32>() {
+            let count = 1u64 << (32 - p);
+            if count > MAX_SCAN_HOSTS as u64 + 2 {
+                return Err(ScanError::TooLarge(count));
+            }
+        }
+        return cidr_hosts(start);
+    }
+    let end = if end.trim().is_empty() { start } else { end };
     let (s, e) = (u32::from(parse_ip(start)?), u32::from(parse_ip(end)?));
     if e < s {
         return Err(ScanError::Reversed);
@@ -167,6 +180,12 @@ mod tests {
             Err(ScanError::TooLarge(_))
         ));
         assert!(matches!(hosts_in_range("x", "10.0.0.1"), Err(ScanError::BadIp(_))));
+        assert_eq!(hosts_in_range("10.0.0.3/24", "").unwrap().len(), 254);
+        assert_eq!(
+            hosts_in_range("10.0.0.3", "").unwrap(),
+            vec![Ipv4Addr::new(10, 0, 0, 3)]
+        );
+        assert!(matches!(hosts_in_range("10.0.0.0/8", ""), Err(ScanError::TooLarge(_))));
     }
 
     #[test]
