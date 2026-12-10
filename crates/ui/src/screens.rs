@@ -15,6 +15,9 @@ pub(crate) struct ScanUi {
     pub end: String,
     pub running: bool,
     pub results: Option<Vec<(Ipv4Addr, String)>>,
+    pub method: Option<telco_router::scan::Method>,
+    /// Whether the fast ARP scan can run on this PC.
+    pub arp_available: bool,
     pub error: Option<String>,
     pub local_subnets: Vec<String>,
     /// A found router the user is about to add: `(ip, mac, username)`.
@@ -29,16 +32,21 @@ impl ScanUi {
             end,
             running: false,
             results: None,
+            method: None,
+            arp_available: telco_router::scan::arp_available(),
             error: None,
             local_subnets: Vec::new(),
             adding: None,
         }
     }
 
-    pub fn finish(&mut self, result: Result<Vec<(Ipv4Addr, String)>, String>) {
+    pub fn finish(&mut self, result: Result<(Vec<(Ipv4Addr, String)>, telco_router::scan::Method), String>) {
         self.running = false;
         match result {
-            Ok(found) => self.results = Some(found),
+            Ok((found, method)) => {
+                self.results = Some(found);
+                self.method = Some(method);
+            }
             Err(why) => self.error = Some(why),
         }
     }
@@ -240,6 +248,15 @@ impl TelcoApp {
                 ui.label("Scanne…");
             });
         }
+        if !self.scan.arp_available {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    "Npcap nicht gefunden: Der Scan läuft im langsamen Modus (Ping). Für den schnellen \
+                     ARP-Scan Npcap installieren und \"WinPcap API-compatible Mode\" anhaken:",
+                );
+                ui.hyperlink_to("npcap.com", "https://npcap.com");
+            });
+        }
         if let Some(why) = &self.scan.error {
             error_label(ui, why);
         }
@@ -262,6 +279,12 @@ impl TelcoApp {
 
     fn show_scan_results(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         let Some(found) = self.scan.results.clone() else { return };
+        if let Some(method) = self.scan.method {
+            ui.weak(match method {
+                telco_router::scan::Method::Arp => "Methode: ARP-Scan",
+                telco_router::scan::Method::Ping => "Methode: Ping (langsam)",
+            });
+        }
         if found.is_empty() {
             ui.label("Keine Teltonika-Router gefunden.");
             return;

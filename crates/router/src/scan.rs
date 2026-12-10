@@ -47,18 +47,31 @@ fn ping(ip: Ipv4Addr) {
 /// Sends real ARP requests on every local interface whose subnet contains addresses of the range
 /// (all requests go out at once, so a /22 takes about two seconds). That needs Npcap on
 /// Windows; without it the scan falls back to a ping sweep and the system's ARP table.
-pub fn scan_ip_range(start: &str, end: &str) -> Result<Vec<(Ipv4Addr, String)>, Error> {
+pub fn scan_ip_range(start: &str, end: &str) -> Result<(Vec<(Ipv4Addr, String)>, Method), Error> {
     let hosts = hosts_in_range(start, end).map_err(|e| Error::Scan(e.to_string()))?;
-    let mut found = match arp::scan(&hosts) {
-        Ok(found) => found,
-        Err(why) => {
-            let _ = why; // no raw access (no Npcap / no rights): use the slow way
-            fallback_scan(&hosts)
-        }
+    let (mut found, method) = match arp::scan(&hosts) {
+        Ok(found) => (found, Method::Arp),
+        // no raw access (no Npcap / no rights): use the slow way
+        Err(_) => (fallback_scan(&hosts), Method::Ping),
     };
     found.retain(|(_, mac)| is_teltonika_mac(mac));
     found.sort();
-    Ok(found)
+    Ok((found, method))
+}
+
+/// How a scan found its devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// Real ARP requests (fast).
+    Arp,
+    /// Ping sweep plus the system's ARP table (slow).
+    Ping,
+}
+
+/// Whether the fast ARP scan can run: always true off Windows, on Windows only with Npcap installed
+/// (in its WinPcap-compatible mode).
+pub fn arp_available() -> bool {
+    arp::npcap_installed()
 }
 
 fn fallback_scan(hosts: &[Ipv4Addr]) -> Vec<(Ipv4Addr, String)> {
@@ -98,7 +111,24 @@ mod arp {
     const ROUNDS: usize = 2;
     const ROUND_TIME: Duration = Duration::from_millis(900);
 
+    /// Whether Npcap's `Packet.dll` can be loaded. The program links it lazily, so a PC
+    /// without Npcap starts fine and just uses the ping fallback.
+    #[cfg(windows)]
+    pub fn npcap_installed() -> bool {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let system32 = std::path::Path::new(&root).join("System32");
+        system32.join("Packet.dll").exists() && system32.join("wpcap.dll").exists()
+    }
+
+    #[cfg(not(windows))]
+    pub fn npcap_installed() -> bool {
+        true
+    }
+
     pub fn scan(hosts: &[Ipv4Addr]) -> Result<Vec<(Ipv4Addr, String)>, String> {
+        if !npcap_installed() {
+            return Err("Npcap is not installed".into());
+        }
         let mut found: HashMap<Ipv4Addr, MacAddr> = HashMap::new();
         let mut reachable = false;
         for iface in datalink::interfaces() {

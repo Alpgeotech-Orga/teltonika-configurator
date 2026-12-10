@@ -1,8 +1,8 @@
 # TelCo (Teltonika Configurator)
 
-Desktop tool for configuring Teltonika routers (RutOS) remotely, written in Rust with egui. A rebuild of
-the Python tool `teltonika-configurator` on top of [evergreen-ui](https://github.com/roggiii/evergreen-ui):
-UI-free logic, a thin UI layer, tests, one local CI command, installers and signed auto-updates.
+Desktop tool for configuring Teltonika routers (RutOS) remotely, written in Rust with egui on top of
+[evergreen-ui](https://github.com/roggiii/evergreen-ui): UI-free logic, a thin UI layer, tests, one local
+CI command, installers and signed auto-updates.
 
 ## Features
 

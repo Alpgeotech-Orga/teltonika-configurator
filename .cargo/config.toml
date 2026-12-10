@@ -1,2 +1,7 @@
 [alias]
 xtask = "run -p xtask --"
+
+# Npcap is optional at run time: load its DLLs on first use instead of at program start, so the
+# program (and its tests) start on a PC without Npcap and the scan falls back to ping.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "link-arg=delayimp.lib", "-C", "link-arg=/DELAYLOAD:Packet.dll", "-C", "link-arg=/DELAYLOAD:wpcap.dll"]

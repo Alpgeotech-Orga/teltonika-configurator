@@ -48,7 +48,7 @@ enum Job<T> {
 
 enum Msg {
     Subnets(Vec<String>),
-    Scan(Result<Vec<(Ipv4Addr, String)>, String>),
+    Scan(Result<(Vec<(Ipv4Addr, String)>, telco_router::scan::Method), String>),
     Status {
         host: String,
         result: Result<Done<Status>, telco_router::Error>,
