@@ -1,0 +1,17 @@
+[package]
+name = "telco-router"
+description = "RutOS REST client and network scan for TelCo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+telco-core = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ureq = { workspace = true }
+pnet = "0.35"

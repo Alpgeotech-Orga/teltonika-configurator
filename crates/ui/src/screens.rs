@@ -1,0 +1,540 @@
+//! The four screens.
+
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+
+use egui::{Color32, RichText};
+use telco_core::scan::suggested_range;
+use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
+use telco_core::{Command, RouterEntry, State};
+
+use crate::{Action, Job, Msg, TelcoApp};
+
+pub(crate) struct ScanUi {
+    pub start: String,
+    pub end: String,
+    pub running: bool,
+    pub results: Option<Vec<(Ipv4Addr, String)>>,
+    pub error: Option<String>,
+    pub local_subnets: Vec<String>,
+    /// A found router the user is about to add: `(ip, mac, username)`.
+    pub adding: Option<(Ipv4Addr, String, String)>,
+}
+
+impl ScanUi {
+    pub fn new(state: &State) -> Self {
+        let (start, end) = state.scan_range.clone().unwrap_or_default();
+        Self {
+            start,
+            end,
+            running: false,
+            results: None,
+            error: None,
+            local_subnets: Vec::new(),
+            adding: None,
+        }
+    }
+
+    pub fn finish(&mut self, result: Result<Vec<(Ipv4Addr, String)>, String>) {
+        self.running = false;
+        match result {
+            Ok(found) => self.results = Some(found),
+            Err(why) => self.error = Some(why),
+        }
+    }
+}
+
+pub(crate) struct WgUi {
+    pub path: String,
+    pub conf: Option<WgConf>,
+    pub error: Option<String>,
+    pub instance: String,
+    pub peer: String,
+    pub result: Job<String>,
+}
+
+impl Default for WgUi {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            conf: None,
+            error: None,
+            instance: "Station".into(),
+            peer: "Cloud".into(),
+            result: Job::Idle,
+        }
+    }
+}
+
+impl WgUi {
+    /// Reads and summarises the file without touching any router.
+    pub fn load(&mut self, path: PathBuf) {
+        self.path = path.display().to_string();
+        self.result = Job::Idle;
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse_conf(&t).map_err(|e| e.to_string()))
+        {
+            Ok(conf) => (self.conf, self.error) = (Some(conf), None),
+            Err(why) => (self.conf, self.error) = (None, Some(why)),
+        }
+    }
+
+    pub fn peer_count(&self) -> usize {
+        self.conf.as_ref().map_or(0, |c| c.peers.len())
+    }
+}
+
+fn hint(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(25, 118, 210))
+        .inner_margin(6.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text.to_owned()).color(Color32::WHITE));
+        });
+    ui.add_space(6.0);
+}
+
+fn error_label(ui: &mut egui::Ui, text: &str) {
+    ui.colored_label(ui.visuals().error_fg_color, text);
+}
+
+fn value(block: &telco_core::wireguard::Block, key: &str) -> String {
+    block
+        .get(key)
+        .filter(|v| !v.is_empty())
+        .cloned()
+        .unwrap_or_else(|| "-".into())
+}
+
+impl TelcoApp {
+    pub(crate) fn show_routers(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
+        ui.heading("Letzte Verbindungen");
+        hint(
+            ui,
+            "Router auswählen, der für alle Aktionen gilt. Passwörter werden nie gespeichert.",
+        );
+
+        let mut routers: Vec<&RouterEntry> = self.state.routers.iter().collect();
+        routers.sort_by(|a, b| b.last_connected.cmp(&a.last_connected));
+        if routers.is_empty() {
+            ui.label("Noch kein Router. Unter 'Router scannen' suchen oder unten von Hand hinzufügen.");
+        }
+        egui::Grid::new("routers")
+            .striped(true)
+            .num_columns(7)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for title in ["Zeitpunkt", "IP", "User", "Gerät", "MAC", "", ""] {
+                    ui.label(RichText::new(title).strong());
+                }
+                ui.end_row();
+                for r in routers {
+                    let active = self.state.active_host.as_deref() == Some(r.host.as_str());
+                    ui.label(r.last_connected.as_deref().unwrap_or("nie verbunden"));
+                    ui.label(&r.host);
+                    ui.label(&r.username);
+                    ui.label(r.device_name.as_deref().unwrap_or("?"));
+                    ui.label(r.mac.as_deref().unwrap_or("?"));
+                    if ui
+                        .selectable_label(active, if active { "Aktiv" } else { "Aktivieren" })
+                        .clicked()
+                    {
+                        commands.push(Command::SelectRouter(r.host.clone()));
+                    }
+                    if ui.button("Entfernen").clicked() {
+                        commands.push(Command::RemoveRouter(r.host.clone()));
+                    }
+                    ui.end_row();
+                }
+            });
+
+        ui.separator();
+        ui.label(RichText::new("Von Hand hinzufügen").strong());
+        ui.horizontal(|ui| {
+            let label = ui.label("IP / Host");
+            ui.text_edit_singleline(&mut self.manual_host).labelled_by(label.id);
+            let label = ui.label("Benutzer");
+            ui.text_edit_singleline(&mut self.manual_user).labelled_by(label.id);
+            let host = self.manual_host.trim().to_owned();
+            if ui
+                .add_enabled(!host.is_empty(), egui::Button::new("Hinzufügen"))
+                .clicked()
+            {
+                let user = if self.manual_user.trim().is_empty() {
+                    "admin"
+                } else {
+                    self.manual_user.trim()
+                };
+                commands.push(Command::UpsertRouter(RouterEntry::new(&host, user, None)));
+                commands.push(Command::SelectRouter(host));
+                self.manual_host.clear();
+            }
+        });
+    }
+
+    pub(crate) fn open_scan(&mut self, ctx: &egui::Context) {
+        self.spawn(ctx, || Msg::Subnets(telco_router::scan::local_subnets()));
+    }
+
+    /// Own subnets, recently scanned ranges and subnets of known routers, without repeats.
+    fn scan_suggestions(&self) -> Vec<String> {
+        let known = self.state.routers.iter().filter_map(|r| {
+            let o = r.host.parse::<Ipv4Addr>().ok()?.octets();
+            Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
+        });
+        let mut all: Vec<String> = Vec::new();
+        for cidr in self
+            .state
+            .cidr_history
+            .iter()
+            .cloned()
+            .chain(self.scan.local_subnets.iter().cloned())
+            .chain(known)
+        {
+            if !all.contains(&cidr) {
+                all.push(cidr);
+            }
+        }
+        all
+    }
+
+    pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
+        ui.heading("Router scannen");
+        hint(
+            ui,
+            "Sucht per ARP nach Teltonika-Routern (max. 1024 Adressen, nur im lokalen Netz). Ein Klick auf einen Vorschlag füllt nur die Felder.",
+        );
+
+        ui.label("Vorschläge");
+        ui.horizontal_wrapped(|ui| {
+            for cidr in self.scan_suggestions() {
+                if ui.button(&cidr).clicked()
+                    && let Ok((s, e)) = suggested_range(&cidr)
+                {
+                    (self.scan.start, self.scan.end) = (s.to_string(), e.to_string());
+                    commands.push(Command::AddCidrToHistory(cidr));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label("Start-IP");
+            let a = ui.text_edit_singleline(&mut self.scan.start).labelled_by(label.id);
+            let label = ui.label("End-IP");
+            let b = ui.text_edit_singleline(&mut self.scan.end).labelled_by(label.id);
+            let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui
+                .add_enabled(!self.scan.running, egui::Button::new("Scannen"))
+                .clicked()
+                || enter)
+                && !self.scan.running
+            {
+                self.start_scan(ui.ctx(), commands);
+            }
+        });
+
+        if self.scan.running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Scanne…");
+            });
+        }
+        if let Some(why) = &self.scan.error {
+            error_label(ui, why);
+        }
+        self.show_scan_results(ui, commands);
+    }
+
+    fn start_scan(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
+        let (start, end) = (self.scan.start.trim().to_owned(), self.scan.end.trim().to_owned());
+        self.scan.running = true;
+        self.scan.error = None;
+        self.scan.results = None;
+        commands.push(Command::SetScanRange {
+            start: start.clone(),
+            end: end.clone(),
+        });
+        self.spawn(ctx, move || {
+            Msg::Scan(telco_router::scan::scan_ip_range(&start, &end).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn show_scan_results(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
+        let Some(found) = self.scan.results.clone() else { return };
+        if found.is_empty() {
+            ui.label("Keine Teltonika-Router gefunden.");
+            return;
+        }
+        ui.label(RichText::new(format!("{} Router gefunden", found.len())).strong());
+        for (ip, mac) in found {
+            ui.horizontal(|ui| {
+                ui.label(format!("{ip}   ({mac})"));
+                let known = self.state.router(&ip.to_string()).is_some();
+                if ui.button(if known { "Aktivieren" } else { "Hinzufügen…" }).clicked() {
+                    if known {
+                        commands.push(Command::SelectRouter(ip.to_string()));
+                    } else {
+                        self.scan.adding = Some((ip, mac.clone(), "admin".into()));
+                    }
+                }
+            });
+        }
+        if let Some((ip, mac, mut user)) = self.scan.adding.clone() {
+            ui.separator();
+            ui.label(format!("{ip} hinzufügen"));
+            let mut add = false;
+            ui.horizontal(|ui| {
+                let label = ui.label("Benutzer");
+                ui.text_edit_singleline(&mut user).labelled_by(label.id);
+                add = ui.button("Hinzufügen und aktivieren").clicked();
+            });
+            if add {
+                let name = if user.trim().is_empty() { "admin" } else { user.trim() };
+                commands.push(Command::UpsertRouter(RouterEntry::new(
+                    &ip.to_string(),
+                    name,
+                    Some(mac),
+                )));
+                commands.push(Command::SelectRouter(ip.to_string()));
+                self.scan.adding = None;
+            } else {
+                self.scan.adding = Some((ip, mac, user));
+            }
+        }
+    }
+
+    pub(crate) fn show_status(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Status");
+        hint(
+            ui,
+            "Firmware, Interfaces und WireGuard-Konfiguration. RutOS liefert keinen Live-Tunnelstatus über die REST-API.",
+        );
+        if self.state.active_router().is_none() {
+            ui.label("Kein aktiver Router.");
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!matches!(self.status, Job::Running), egui::Button::new("Aktualisieren"))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.request(Action::Status, &ctx);
+            }
+            if matches!(self.status, Job::Running) {
+                ui.spinner();
+                ui.label("Lade…");
+            }
+        });
+        match &self.status {
+            Job::Failed(why) => error_label(ui, why),
+            Job::Done(status) => {
+                egui::ScrollArea::vertical().show(ui, |ui| show_status_tables(ui, status));
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn show_wireguard(&mut self, ui: &mut egui::Ui) {
+        ui.heading("WireGuard importieren");
+        hint(
+            ui,
+            "Eine .conf-Datei (wg-quick) als Interface und Peers auf den Router einspielen. Ein vorhandener Tunnel-Name wird nie überschrieben.",
+        );
+        if self.state.active_router().is_none() {
+            ui.label("Kein aktiver Router.");
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            let label = ui.label("Datei");
+            let edit = ui
+                .add(egui::TextEdit::singleline(&mut self.wg.path).desired_width(360.0))
+                .labelled_by(label.id);
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button("Durchsuchen…").clicked() {
+                self.spawn(&ctx, || {
+                    Msg::File(
+                        rfd::FileDialog::new()
+                            .set_title("WireGuard-Konfiguration wählen")
+                            .add_filter("WireGuard-Konfiguration", &["conf"])
+                            .pick_file(),
+                    )
+                });
+            }
+            if ui.button("Laden").clicked() || enter {
+                self.wg.load(PathBuf::from(self.wg.path.trim()));
+            }
+        });
+        if let Some(why) = &self.wg.error {
+            error_label(ui, why);
+        }
+        let Some(conf) = self.wg.conf.clone() else { return };
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            show_conf_preview(ui, &conf);
+            ui.separator();
+            self.show_wg_import_form(ui, &ctx);
+        });
+    }
+
+    fn show_wg_import_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::Grid::new("wg-names").num_columns(2).show(ui, |ui| {
+            let label = ui.label("Instanz-Name");
+            ui.text_edit_singleline(&mut self.wg.instance).labelled_by(label.id);
+            ui.end_row();
+            let label = ui.label("Peer-Name");
+            ui.text_edit_singleline(&mut self.wg.peer).labelled_by(label.id);
+            ui.end_row();
+        });
+        let name_error = validate_interface_name(&self.wg.instance).err();
+        if let Some(e) = &name_error {
+            error_label(ui, &e.to_string());
+        }
+        let running = matches!(self.wg.result, Job::Running);
+        let ready = name_error.is_none() && !self.wg.peer.trim().is_empty() && !running;
+        if ui.add_enabled(ready, egui::Button::new("Einspielen")).clicked() {
+            self.request(Action::Import, ctx);
+        }
+        match &self.wg.result {
+            Job::Running => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Spiele ein…");
+                });
+            }
+            Job::Done(msg) => {
+                ui.colored_label(Color32::from_rgb(76, 175, 80), format!("Fertig: {msg}"));
+            }
+            Job::Failed(why) => error_label(ui, why),
+            Job::Idle => {}
+        }
+    }
+}
+
+fn show_conf_preview(ui: &mut egui::Ui, conf: &WgConf) {
+    ui.label(RichText::new("Interface").strong());
+    egui::Grid::new("wg-iface").num_columns(2).show(ui, |ui| {
+        let i = &conf.interface;
+        for (label, text) in [
+            ("PrivateKey", "gesetzt".to_owned()),
+            ("Address", value(i, "address")),
+            ("ListenPort", value(i, "listenport")),
+            ("DNS", value(i, "dns")),
+        ] {
+            ui.label(label);
+            ui.label(text);
+            ui.end_row();
+        }
+    });
+    for (n, peer) in conf.peers.iter().enumerate() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("Peer {}", n + 1)).strong());
+        egui::Grid::new(("wg-peer", n)).num_columns(2).show(ui, |ui| {
+            for (label, text) in [
+                ("PublicKey", value(peer, "publickey")),
+                ("AllowedIPs", value(peer, "allowedips")),
+                ("Endpoint", value(peer, "endpoint")),
+                ("PersistentKeepalive", value(peer, "persistentkeepalive")),
+                (
+                    "PresharedKey",
+                    if peer.get("presharedkey").is_some_and(|k| !k.is_empty()) {
+                        "gesetzt".into()
+                    } else {
+                        "-".into()
+                    },
+                ),
+            ] {
+                ui.label(label);
+                ui.label(text);
+                ui.end_row();
+            }
+        });
+    }
+}
+
+fn dash(items: &[String]) -> String {
+    if items.is_empty() { "-".into() } else { items.join(", ") }
+}
+
+fn show_status_tables(ui: &mut egui::Ui, status: &telco_router::ops::Status) {
+    ui.label(RichText::new("Firmware").strong());
+    egui::Grid::new("fw").num_columns(2).show(ui, |ui| {
+        for (k, v) in [
+            ("Version", &status.firmware.version),
+            ("Build Date", &status.firmware.build_date),
+            ("Kernel", &status.firmware.kernel),
+        ] {
+            ui.label(k);
+            ui.label(if v.is_empty() { "-" } else { v });
+            ui.end_row();
+        }
+    });
+    ui.add_space(8.0);
+    ui.label(RichText::new("Interfaces").strong());
+    egui::Grid::new("ifaces").striped(true).show(ui, |ui| {
+        for t in ["Name", "Status", "Proto", "Typ", "IP-Adressen"] {
+            ui.label(RichText::new(t).strong());
+        }
+        ui.end_row();
+        for i in &status.interfaces {
+            ui.label(&i.name);
+            if i.up {
+                ui.colored_label(Color32::from_rgb(76, 175, 80), "up");
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, "down");
+            }
+            ui.label(&i.proto);
+            ui.label(&i.kind);
+            ui.label(dash(&i.ips));
+            ui.end_row();
+        }
+    });
+    ui.add_space(8.0);
+    ui.label(RichText::new("WireGuard (Konfiguration)").strong());
+    if status.wireguard.is_empty() {
+        ui.label("Keine WireGuard-Interfaces.");
+    }
+    egui::Grid::new("wg").striped(true).show(ui, |ui| {
+        for t in [
+            "Interface",
+            "Aktiv",
+            "Adressen",
+            "Port",
+            "Peer",
+            "Allowed IPs",
+            "Endpoint",
+        ] {
+            ui.label(RichText::new(t).strong());
+        }
+        ui.end_row();
+        for w in &status.wireguard {
+            let peers: Vec<_> = if w.peers.is_empty() {
+                vec![None]
+            } else {
+                w.peers.iter().map(Some).collect()
+            };
+            for (n, peer) in peers.into_iter().enumerate() {
+                let first = n == 0;
+                ui.label(if first { w.id.as_str() } else { "" });
+                ui.label(if first {
+                    if w.enabled { "ja" } else { "nein" }
+                } else {
+                    ""
+                });
+                ui.label(if first { dash(&w.addresses) } else { String::new() });
+                ui.label(if first { w.listen_port.as_str() } else { "" });
+                ui.label(peer.map_or("-", |p| p.id.as_str()));
+                ui.label(peer.map_or("-".into(), |p| dash(&p.allowed_ips)));
+                ui.label(peer.map_or("-", |p| {
+                    if p.endpoint.is_empty() {
+                        "-"
+                    } else {
+                        p.endpoint.as_str()
+                    }
+                }));
+                ui.end_row();
+            }
+        }
+    });
+}

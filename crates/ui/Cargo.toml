@@ -1,0 +1,22 @@
+[package]
+name = "telco-ui"
+description = "TelCo's egui interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+telco-core = { workspace = true }
+telco-update = { workspace = true }
+telco-router = { workspace = true }
+rfd = { workspace = true }
+jiff = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+
+[dev-dependencies]
+egui_kittest = { workspace = true }

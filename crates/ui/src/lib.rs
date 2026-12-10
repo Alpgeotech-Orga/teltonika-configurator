@@ -1,0 +1,476 @@
+//! The egui interface. All persistent state changes go through [`telco_core::Command`].
+
+mod screens;
+
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use telco_core::{Command, State, Theme};
+use telco_router::client::{Done, Target, run_session};
+use telco_router::ops::{self, Status};
+use telco_update::{Config, Updater, UreqHttp};
+
+/// Key under which eframe stores the persisted [`State`].
+const STORAGE_KEY: &str = "telco.state";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Routers,
+    Scan,
+    Status,
+    Wireguard,
+}
+
+/// What needs a password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Status,
+    Import,
+}
+
+/// A background job that is running, finished or failed.
+#[derive(Default)]
+enum Job<T> {
+    #[default]
+    Idle,
+    Running,
+    Done(T),
+    Failed(String),
+}
+
+enum Msg {
+    Subnets(Vec<String>),
+    Scan(Result<Vec<(Ipv4Addr, String)>, String>),
+    Status {
+        host: String,
+        result: Result<Done<Status>, telco_router::Error>,
+    },
+    Import {
+        host: String,
+        result: Result<Done<()>, telco_router::Error>,
+    },
+    File(Option<PathBuf>),
+}
+
+struct PasswordPrompt {
+    action: Action,
+    input: String,
+}
+
+/// The application: the state, the updater and the code that draws them.
+pub struct TelcoApp {
+    pub state: State,
+    pub updater: Updater,
+    screen: Screen,
+    /// Passwords live in RAM only, for this session; they are never part of [`State`].
+    passwords: HashMap<String, String>,
+    prompt: Option<PasswordPrompt>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    // screens
+    manual_host: String,
+    manual_user: String,
+    scan: screens::ScanUi,
+    status: Job<Status>,
+    wg: screens::WgUi,
+}
+
+impl Default for TelcoApp {
+    /// No updates and no network: what tests and headless drawing use.
+    fn default() -> Self {
+        Self::with(State::new(), Updater::disabled())
+    }
+}
+
+impl TelcoApp {
+    fn with(state: State, updater: Updater) -> Self {
+        let (tx, rx) = channel();
+        let scan = screens::ScanUi::new(&state);
+        Self {
+            state,
+            updater,
+            screen: Screen::Routers,
+            passwords: HashMap::new(),
+            prompt: None,
+            tx,
+            rx,
+            manual_host: String::new(),
+            manual_user: "admin".into(),
+            scan,
+            status: Job::Idle,
+            wg: screens::WgUi::default(),
+        }
+    }
+
+    /// Restores the saved state, if any, applies its theme and, if allowed, looks for an update.
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        #[allow(clippy::unwrap_or_default)] // `State::new()` enables update checks, `default()` does not.
+        let state = cc
+            .storage
+            .and_then(|storage| storage.get_string(STORAGE_KEY))
+            .map(|text| State::from_json(&text))
+            .unwrap_or_else(State::new);
+        apply_theme(&cc.egui_ctx, state.theme);
+
+        let config = Config {
+            repo: telco_core::UPDATE_REPO,
+            app_id: "telco",
+            public_key: telco_core::UPDATE_PUBLIC_KEY,
+            current: telco_update::release::parse_current(telco_core::version()),
+        };
+        let ctx = cc.egui_ctx.clone();
+        let mut updater = Updater::new(config, Arc::new(UreqHttp::new(telco_core::UPDATE_REPO)))
+            .with_wake(move || ctx.request_repaint());
+        if state.check_updates_at_start {
+            updater.check();
+        }
+        Self::with(state, updater)
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    /// Runs `job` on a thread and delivers its message to the UI.
+    fn spawn(&self, ctx: &egui::Context, job: impl FnOnce() -> Msg + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Starts `action` for the active router, asking for the password first if needed.
+    fn request(&mut self, action: Action, ctx: &egui::Context) {
+        let Some(router) = self.state.active_router() else {
+            return;
+        };
+        if self.passwords.contains_key(&router.host) {
+            self.start(action, ctx);
+        } else {
+            self.prompt = Some(PasswordPrompt {
+                action,
+                input: String::new(),
+            });
+        }
+    }
+
+    fn start(&mut self, action: Action, ctx: &egui::Context) {
+        let Some(router) = self.state.active_router() else {
+            return;
+        };
+        let Some(password) = self.passwords.get(&router.host).cloned() else {
+            return;
+        };
+        let target = Target {
+            host: router.host.clone(),
+            username: router.username.clone(),
+            verify_ssl: router.verify_ssl,
+        };
+        let host = router.host.clone();
+        match action {
+            Action::Status => {
+                self.status = Job::Running;
+                self.spawn(ctx, move || Msg::Status {
+                    host,
+                    result: run_session(&target, &password, ops::fetch_status),
+                });
+            }
+            Action::Import => {
+                let (Some(conf), name, peer) = (self.wg.conf.clone(), self.wg.instance.clone(), self.wg.peer.clone())
+                else {
+                    return;
+                };
+                self.wg.result = Job::Running;
+                self.spawn(ctx, move || Msg::Import {
+                    host,
+                    result: run_session(&target, &password, |api| {
+                        ops::import_wireguard(api, &name, &conf, &peer)
+                    }),
+                });
+            }
+        }
+    }
+
+    fn handle_messages(&mut self, commands: &mut Vec<Command>) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Subnets(list) => self.scan.local_subnets = list,
+                Msg::Scan(result) => self.scan.finish(result),
+                Msg::File(Some(path)) => self.wg.load(path),
+                Msg::File(None) => {}
+                Msg::Status { host, result } => {
+                    self.status = match self.settle(&host, result, commands) {
+                        Ok(status) => Job::Done(status),
+                        Err(why) => Job::Failed(why),
+                    };
+                }
+                Msg::Import { host, result } => {
+                    self.wg.result = match self.settle(&host, result, commands) {
+                        Ok(()) => Job::Done(format!(
+                            "'{}' mit {} Peer(s) auf dem Router eingespielt.",
+                            self.wg.instance,
+                            self.wg.peer_count()
+                        )),
+                        Err(why) => Job::Failed(why),
+                    };
+                }
+            }
+        }
+    }
+
+    /// Records the connection on success; forgets the password if the login was refused.
+    fn settle<T>(
+        &mut self,
+        host: &str,
+        result: Result<Done<T>, telco_router::Error>,
+        commands: &mut Vec<Command>,
+    ) -> Result<T, String> {
+        match result {
+            Ok(done) => {
+                commands.push(Command::RecordConnection {
+                    host: host.to_owned(),
+                    mac: done.mac,
+                    device_name: done.device_name,
+                    at: jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                });
+                Ok(done.value)
+            }
+            Err(e) => {
+                if matches!(e, telco_router::Error::Login(_)) {
+                    self.passwords.remove(host);
+                }
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Draws the whole window content into `ui` and runs the commands the user triggered.
+    ///
+    /// Kept apart from `eframe::App` so tests can draw it with `egui_kittest` without a window.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let mut commands = Vec::new();
+        self.handle_messages(&mut commands);
+
+        egui::Panel::bottom("active-router").show(ui, |ui| self.show_active_router(ui));
+        egui::Panel::left("menu")
+            .resizable(false)
+            .show(ui, |ui| self.show_menu(ui));
+        egui::CentralPanel::default().show(ui, |ui| match self.screen {
+            Screen::Routers => self.show_routers(ui, &mut commands),
+            Screen::Scan => self.show_scan(ui, &mut commands),
+            Screen::Status => self.show_status(ui),
+            Screen::Wireguard => self.show_wireguard(ui),
+        });
+        self.show_password_prompt(ui.ctx());
+
+        for command in commands {
+            if let Command::SetTheme(theme) = command {
+                apply_theme(ui.ctx(), theme);
+            }
+            self.state.apply(command);
+        }
+    }
+
+    fn go(&mut self, screen: Screen, ctx: &egui::Context) {
+        if self.screen == screen {
+            return;
+        }
+        self.screen = screen;
+        match screen {
+            Screen::Scan => self.open_scan(ctx),
+            Screen::Status if matches!(self.status, Job::Idle) => self.request(Action::Status, ctx),
+            _ => {}
+        }
+    }
+
+    fn show_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(190.0);
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Router-Verwaltung").strong());
+        let ctx = ui.ctx().clone();
+        for (screen, name) in [
+            (Screen::Routers, "Letzte Verbindungen"),
+            (Screen::Scan, "Router scannen"),
+        ] {
+            if ui.selectable_label(self.screen == screen, name).clicked() {
+                self.go(screen, &ctx);
+            }
+        }
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Router-Befehle").strong());
+        for (screen, name) in [(Screen::Status, "Status"), (Screen::Wireguard, "WireGuard importieren")] {
+            if ui.selectable_label(self.screen == screen, name).clicked() {
+                self.go(screen, &ctx);
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.weak(format!("Version {}", telco_core::version()));
+            self.show_updates(ui);
+            self.show_theme(ui);
+        });
+    }
+
+    fn show_theme(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            for (theme, name) in [
+                (Theme::System, "System"),
+                (Theme::Light, "Hell"),
+                (Theme::Dark, "Dunkel"),
+            ] {
+                if ui.selectable_label(self.state.theme == theme, name).clicked() {
+                    chosen = Some(theme);
+                }
+            }
+        });
+        if let Some(theme) = chosen {
+            apply_theme(ui.ctx(), theme);
+            self.state.apply(Command::SetTheme(theme));
+        }
+    }
+
+    /// The bar at the bottom: which router every action goes to.
+    fn show_active_router(&self, ui: &mut egui::Ui) {
+        let (text, fill) = match self.state.active_router() {
+            Some(r) => (
+                format!(
+                    "Aktiver Router:  {}   IP: {}   MAC: {}",
+                    r.device_name.as_deref().unwrap_or("?"),
+                    r.host,
+                    r.mac.as_deref().unwrap_or("?")
+                ),
+                egui::Color32::from_rgb(76, 175, 80),
+            ),
+            None => (
+                "Kein aktiver Router — unter 'Letzte Verbindungen' oder 'Router scannen' einen auswählen.".to_owned(),
+                egui::Color32::from_rgb(255, 152, 0),
+            ),
+        };
+        egui::Frame::new().fill(fill).inner_margin(6.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(text).strong().color(egui::Color32::BLACK));
+        });
+    }
+
+    fn show_password_prompt(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = &mut self.prompt else { return };
+        let label = self.state.active_router().map(|r| r.describe()).unwrap_or_default();
+        let (mut ok, mut cancel) = (false, false);
+        egui::Modal::new(egui::Id::unique("password")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.heading("Passwort");
+            let for_label = ui.label(format!("für '{label}'"));
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut prompt.input)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(for_label.id);
+            edit.request_focus();
+            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                ok = true;
+            }
+            ui.weak("Wird nur im Arbeitsspeicher gehalten, nie gespeichert.");
+            ui.horizontal(|ui| {
+                ok |= ui.button("OK").clicked();
+                cancel |= ui.button("Abbrechen").clicked();
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        if cancel {
+            self.prompt = None;
+            self.status = Job::Idle;
+        } else if ok && let Some(done) = self.prompt.take() {
+            if let Some(host) = self.state.active_host.clone() {
+                self.passwords.insert(host, done.input);
+            }
+            self.start(done.action, ctx);
+        }
+    }
+
+    /// The update section: what is going on, and the one button that moves it on.
+    fn show_updates(&mut self, ui: &mut egui::Ui) {
+        use telco_update::Status as U;
+        let status = self.updater.poll().clone();
+        let mut restart = false;
+        match &status {
+            U::Unavailable(_) => {}
+            U::UpToDate | U::Idle | U::Failed(_) => {
+                if ui.button("Nach Updates suchen").clicked() {
+                    self.updater.check();
+                }
+            }
+            U::Checking => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Suche Updates…");
+                });
+            }
+            U::Available { version, .. } => {
+                if ui.button(format!("Auf {version} aktualisieren")).clicked() {
+                    self.updater.download(true);
+                }
+            }
+            U::Downloading { version } => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("Lade {version}…"));
+                });
+            }
+            U::Ready { version } => {
+                if ui.button(format!("Neustart für Update auf {version}")).clicked() {
+                    restart = true;
+                }
+            }
+            U::Restarting => {
+                ui.label("Neustart…");
+            }
+        }
+        match &status {
+            U::UpToDate => {
+                ui.weak("TelCo ist aktuell.");
+            }
+            U::Failed(why) => {
+                ui.colored_label(ui.visuals().error_fg_color, format!("Update fehlgeschlagen: {why}"));
+            }
+            _ => {}
+        }
+        if !matches!(status, U::Unavailable(_)) {
+            let mut at_start = self.state.check_updates_at_start;
+            if ui.checkbox(&mut at_start, "Beim Start suchen").changed() {
+                self.state.apply(Command::SetCheckUpdatesAtStart(at_start));
+            }
+        }
+        if restart {
+            self.updater.install_and_restart();
+        }
+        if matches!(self.updater.status(), U::Restarting) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    ctx.set_theme(match theme {
+        Theme::System => egui::ThemePreference::System,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::Dark => egui::ThemePreference::Dark,
+    });
+}
+
+impl eframe::App for TelcoApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(STORAGE_KEY, self.state.to_json());
+    }
+}

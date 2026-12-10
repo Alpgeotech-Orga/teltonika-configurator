@@ -1,9 +1,0 @@
-# Das Passwort wird NICHT hier eingetragen, sondern bei jeder Verbindung interaktiv abgefragt.
-# mac / device_name / last_connected trägt das Tool nach der ersten erfolgreichen Verbindung
-# automatisch ein (siehe README) - beim Anlegen von Hand einfach weglassen.
-
-[[routers]]
-name = "hauptrouter"
-host = "192.168.1.1"
-username = "admin"
-verify_ssl = false

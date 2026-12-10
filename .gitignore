@@ -1,27 +1,3 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-
-# Router-Zugangsdaten (Klartext-Passwörter)
-routers.toml
-
-# Lokaler TUI-Zustand (z.B. zuletzt aktiver Router)
-.telco_state.toml
-
-# WireGuard-Configs mit echten Keys (nie committen)
-*.conf
-
-# Claude Code: lokale, maschinenspezifische Einstellungen
-.claude/settings.local.json
-
-# Caches
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+/target
+/dist
+*.log
