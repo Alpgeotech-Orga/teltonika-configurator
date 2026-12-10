@@ -14,6 +14,33 @@ pub struct Session {
     token: Option<String>,
 }
 
+/// Whether the REST body of an unauthenticated `GET /api/` is the one RutOS sends.
+pub fn is_rutos_body(body: &str) -> bool {
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("\"success\":false") && compact.contains("\"source\":\"Request\"")
+}
+
+/// Asks `host` for `GET /api/` without logging in: a RutOS router answers with a typical JSON error.
+/// This finds routers behind a VPN or a router, where no MAC address can be seen.
+pub fn is_rutos(host: &str) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(TlsConfig::builder().disable_verification(true).build())
+        .timeout_connect(Some(Duration::from_millis(900)))
+        .timeout_global(Some(Duration::from_millis(2500)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let Ok(mut response) = agent.get(&format!("https://{host}/api/")).call() else {
+        return false;
+    };
+    response
+        .body_mut()
+        .with_config()
+        .limit(8192)
+        .read_to_string()
+        .is_ok_and(|body| is_rutos_body(&body))
+}
+
 impl Session {
     /// Logs in. RutOS redirects HTTP to HTTPS and uses a self-signed certificate, so the
     /// connection is always `https://`, and the certificate is only checked if `verify_ssl` is set.
@@ -111,4 +138,21 @@ pub fn run_session<T>(
         mac,
         device_name,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_rutos_body;
+
+    #[test]
+    fn the_rutos_api_error_is_recognised() {
+        assert!(is_rutos_body(
+            r#"{"success":false,"errors":[{"code":122,"source":"Request","error":"Endpoint not specified"}]}"#
+        ));
+        assert!(is_rutos_body(
+            "{ \"success\": false, \"errors\": [ { \"source\": \"Request\" } ] }"
+        ));
+        assert!(!is_rutos_body("<html><title>Router</title></html>"));
+        assert!(!is_rutos_body(r#"{"success":true}"#));
+    }
 }

@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use egui::RichText;
-use telco_core::scan::{parse_target, suggested_range};
+use telco_core::scan::{describe_target, parse_target, suggested_range};
 use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
 
@@ -14,6 +14,12 @@ use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 pub(crate) struct ScanUi {
     /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
     pub target: String,
+    /// How many addresses a scan may cover.
+    pub limit: usize,
+    /// Set to stop the scan that is running; `Some` while one runs.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The last scan was stopped by the user.
+    pub cancelled: bool,
     pub running: bool,
     pub results: Option<Vec<(Ipv4Addr, String)>>,
     pub method: Option<telco_router::scan::Method>,
@@ -33,6 +39,9 @@ impl ScanUi {
         };
         Self {
             target,
+            limit: state.scan_limit(),
+            cancel: None,
+            cancelled: false,
             running: false,
             results: None,
             method: None,
@@ -45,6 +54,10 @@ impl ScanUi {
 
     pub fn finish(&mut self, result: Result<(Vec<(Ipv4Addr, String)>, telco_router::scan::Method), String>) {
         self.running = false;
+        self.cancelled = self
+            .cancel
+            .take()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         match result {
             Ok((found, method)) => {
                 self.results = Some(found);
@@ -209,7 +222,7 @@ impl TelcoApp {
         skin::heading(ui, "Router scannen");
         hint(
             ui,
-            "Sucht per ARP nach Teltonika-Routern (max. 1024 Adressen, nur im lokalen Netz). Erlaubt: 10.0.0.0/24, 10.0.0.1-50, 10.0.0.1-10.0.1.20 oder eine einzelne IP.",
+            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Erlaubt: 10.0.0.0/24, 10.0.0.1-50, 10.0.0.1-10.0.1.20 oder eine einzelne IP.",
         );
 
         let ctx = ui.ctx().clone();
@@ -219,12 +232,20 @@ impl TelcoApp {
                 .add(egui::TextEdit::singleline(&mut self.scan.target).desired_width(260.0))
                 .labelled_by(label.id);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui
-                .add_enabled(!self.scan.running, skin::button("Scannen").primary())
-                .clicked()
-                || enter)
-                && !self.scan.running
-            {
+            if self.scan.running {
+                // The same button stops the scan; it waits for the requests already on their way.
+                let stopping = self
+                    .scan
+                    .cancel
+                    .as_ref()
+                    .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+                let label = if stopping { "Wird abgebrochen…" } else { "Abbrechen" };
+                if ui.add_enabled(!stopping, skin::button(label).danger()).clicked()
+                    && let Some(cancel) = &self.scan.cancel
+                {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else if ui.add(skin::button("Scannen").primary()).clicked() || enter {
                 self.start_scan(&ctx, commands);
             }
             if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>()
@@ -233,9 +254,23 @@ impl TelcoApp {
                 self.scan.adding = Some((ip, String::new(), "admin".into()));
             }
         });
-        match parse_target(&self.scan.target) {
-            Ok(hosts) => {
-                ui.weak(format!("{} Adresse(n)", hosts.len()));
+        ui.horizontal(|ui| {
+            let label = ui.label("Limit");
+            let before = self.scan.limit;
+            ui.add(
+                egui::DragValue::new(&mut self.scan.limit)
+                    .range(1..=telco_core::scan::MAX_SCAN_LIMIT)
+                    .speed(16.0)
+                    .suffix(" Adressen"),
+            )
+            .labelled_by(label.id);
+            if self.scan.limit != before {
+                commands.push(Command::SetScanLimit(self.scan.limit));
+            }
+        });
+        match describe_target(&self.scan.target, self.scan.limit) {
+            Ok(text) => {
+                ui.weak(text);
             }
             Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
             Err(_) => {}
@@ -244,9 +279,9 @@ impl TelcoApp {
             ui.label("Vorschläge:");
             for cidr in self.scan_suggestions() {
                 if ui.skin_button(&cidr).clicked() {
-                    self.scan.target = if parse_target(&cidr).is_ok() {
+                    self.scan.target = if parse_target(&cidr, self.scan.limit).is_ok() {
                         cidr.clone()
-                    } else if let Ok((s, e)) = suggested_range(&cidr) {
+                    } else if let Ok((s, e)) = suggested_range(&cidr, self.scan.limit) {
                         format!("{s}-{e}")
                     } else {
                         continue;
@@ -280,6 +315,10 @@ impl TelcoApp {
 
     fn start_scan(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
         let (start, end) = (self.scan.target.trim().to_owned(), String::new());
+        let limit = self.scan.limit;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.scan.cancel = Some(cancel.clone());
+        self.scan.cancelled = false;
         self.scan.running = true;
         self.scan.error = None;
         self.scan.results = None;
@@ -288,16 +327,19 @@ impl TelcoApp {
             end: end.clone(),
         });
         self.spawn(ctx, move || {
-            Msg::Scan(telco_router::scan::scan_ip_range(&start, &end).map_err(|e| e.to_string()))
+            Msg::Scan(telco_router::scan::scan_ip_range(&start, &end, limit, &cancel).map_err(|e| e.to_string()))
         });
     }
 
     fn show_scan_results(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         let Some(found) = self.scan.results.clone() else { return };
+        if self.scan.cancelled {
+            ui.weak("Scan abgebrochen – angezeigt wird, was bis dahin gefunden wurde.");
+        }
         if let Some(method) = self.scan.method {
             ui.weak(match method {
-                telco_router::scan::Method::Arp => "Methode: ARP-Scan",
-                telco_router::scan::Method::Ping => "Methode: Ping (langsam)",
+                telco_router::scan::Method::Arp => "Methode: ARP-Scan + HTTPS-Erkennung",
+                telco_router::scan::Method::Ping => "Methode: Ping (langsam) + HTTPS-Erkennung",
             });
         }
         if found.is_empty() {
@@ -307,7 +349,11 @@ impl TelcoApp {
         ui.label(RichText::new(format!("{} Router gefunden", found.len())).strong());
         for (ip, mac) in found {
             ui.horizontal(|ui| {
-                ui.label(format!("{ip}   ({mac})"));
+                ui.label(if mac.is_empty() {
+                    format!("{ip}   (MAC nicht sichtbar)")
+                } else {
+                    format!("{ip}   ({mac})")
+                });
                 let known = self.state.router(&ip.to_string()).is_some();
                 if ui
                     .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })

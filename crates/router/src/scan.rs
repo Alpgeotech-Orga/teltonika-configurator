@@ -1,14 +1,20 @@
 //! Finds Teltonika routers: a ping sweep fills the ARP table, which is then filtered by MAC prefix.
 //! Uses the system's `ping`, `arp` and `ipconfig`, so no extra dependency and no raw sockets.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use telco_core::scan::{hosts_in_range, is_teltonika_mac, parse_arp, parse_ipconfig};
+use telco_core::scan::{covers, hosts_in_range, is_teltonika_mac, parse_arp, parse_ipconfig, parse_routes};
 
 use crate::Error;
+use crate::client::is_rutos;
 
 const WORKERS: usize = 64;
+/// HTTPS probes wait for connections, so many can run at once.
+const PROBE_WORKERS: usize = 128;
 
 fn command(program: &str) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
@@ -21,12 +27,32 @@ fn command(program: &str) -> Command {
     cmd
 }
 
-/// Own IPv4 subnets (for scan suggestions); empty where `ipconfig` does not exist.
+/// Own IPv4 subnets (for scan suggestions), including the networks behind a VPN tunnel; empty where
+/// neither `ipconfig` nor `route` exist.
 pub fn local_subnets() -> Vec<String> {
-    command("ipconfig")
+    let mut subnets = command("ipconfig")
         .output()
         .map(|o| parse_ipconfig(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // A /31 or /32 is just the interface's own address (a VPN tunnel), not a network to scan.
+    subnets.retain(|cidr| {
+        cidr.rsplit_once('/')
+            .and_then(|(_, prefix)| prefix.parse::<u8>().ok())
+            .is_some_and(|prefix| prefix <= 30)
+    });
+    if cfg!(windows) {
+        let routes = command("route")
+            .args(["print", "-4"])
+            .output()
+            .map(|o| parse_routes(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default();
+        for cidr in routes {
+            if !subnets.iter().any(|known| covers(known, &cidr)) {
+                subnets.push(cidr);
+            }
+        }
+    }
+    subnets
 }
 
 fn ping(ip: Ipv4Addr) {
@@ -43,19 +69,38 @@ fn ping(ip: Ipv4Addr) {
         .status();
 }
 
-/// `(ip, mac)` of the Teltonika devices in `start..=end` that answered.
+/// `(ip, mac)` of the Teltonika devices in `start..=end` that answered. The MAC is empty when it could
+/// not be seen (a router behind a VPN).
+///
+/// `cancel` stops the scan early; what was found by then is still returned.
 ///
 /// Sends real ARP requests on every local interface whose subnet contains addresses of the range
 /// (all requests go out at once, so a /22 takes about two seconds). That needs Npcap on
 /// Windows; without it the scan falls back to a ping sweep and the system's ARP table.
-pub fn scan_ip_range(start: &str, end: &str) -> Result<(Vec<(Ipv4Addr, String)>, Method), Error> {
-    let hosts = hosts_in_range(start, end).map_err(|e| Error::Scan(e.to_string()))?;
-    let (mut found, method) = match arp::scan(&hosts) {
+pub fn scan_ip_range(
+    start: &str,
+    end: &str,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<(Vec<(Ipv4Addr, String)>, Method), Error> {
+    let hosts = hosts_in_range(start, end, limit).map_err(|e| Error::Scan(e.to_string()))?;
+    let (seen, method) = match arp::scan(&hosts, cancel) {
         Ok(found) => (found, Method::Arp),
-        // no raw access (no Npcap / no rights): use the slow way
-        Err(_) => (fallback_scan(&hosts), Method::Ping),
+        // no raw access (no Npcap / no rights) or a routed range: use the slow way
+        Err(_) => (fallback_scan(&hosts, cancel), Method::Ping),
     };
-    found.retain(|(_, mac)| is_teltonika_mac(mac));
+    let macs: HashMap<Ipv4Addr, String> = seen.iter().cloned().collect();
+    let mut found: Vec<(Ipv4Addr, String)> = seen.into_iter().filter(|(_, mac)| is_teltonika_mac(mac)).collect();
+    // The MAC says nothing across a VPN or a router, and new devices use other prefixes:
+    // ask everything else for the RutOS REST API.
+    let rest: Vec<Ipv4Addr> = hosts
+        .iter()
+        .copied()
+        .filter(|ip| !found.iter().any(|(f, _)| f == ip))
+        .collect();
+    for ip in probe_rutos(&rest, cancel) {
+        found.push((ip, macs.get(&ip).cloned().unwrap_or_default()));
+    }
     found.sort();
     Ok((found, method))
 }
@@ -75,11 +120,39 @@ pub fn arp_available() -> bool {
     arp::npcap_installed()
 }
 
-fn fallback_scan(hosts: &[Ipv4Addr]) -> Vec<(Ipv4Addr, String)> {
+/// The hosts of `hosts` that answer like a RutOS router, asked in parallel.
+fn probe_rutos(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> Vec<Ipv4Addr> {
+    let chunk = hosts.len().div_ceil(PROBE_WORKERS).max(1);
+    let hits = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for part in hosts.chunks(chunk) {
+            let hits = &hits;
+            scope.spawn(move || {
+                for ip in part {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if is_rutos(&ip.to_string()) {
+                        hits.lock().unwrap_or_else(PoisonError::into_inner).push(*ip);
+                    }
+                }
+            });
+        }
+    });
+    hits.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn fallback_scan(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> Vec<(Ipv4Addr, String)> {
     let chunk = hosts.len().div_ceil(WORKERS).max(1);
     std::thread::scope(|scope| {
         for part in hosts.chunks(chunk) {
-            scope.spawn(move || part.iter().for_each(|ip| ping(*ip)));
+            scope.spawn(move || {
+                for ip in part {
+                    if !cancel.load(Ordering::Relaxed) {
+                        ping(*ip);
+                    }
+                }
+            });
         }
     });
     let arp = if cfg!(windows) {
@@ -99,6 +172,7 @@ mod arp {
 
     use std::collections::HashMap;
     use std::net::Ipv4Addr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use pnet::datalink::{self, Channel, Config, NetworkInterface};
@@ -126,7 +200,7 @@ mod arp {
         true
     }
 
-    pub fn scan(hosts: &[Ipv4Addr]) -> Result<Vec<(Ipv4Addr, String)>, String> {
+    pub fn scan(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> Result<Vec<(Ipv4Addr, String)>, String> {
         if !npcap_installed() {
             return Err("Npcap is not installed".into());
         }
@@ -151,7 +225,7 @@ mod arp {
                 continue;
             }
             reachable = true;
-            scan_interface(&iface, mac, net.0, &targets, &mut found)?;
+            scan_interface(&iface, mac, net.0, &targets, &mut found, cancel)?;
         }
         if !reachable {
             return Err("Der Bereich liegt in keinem lokalen Subnetz".into());
@@ -165,6 +239,7 @@ mod arp {
         own_ip: Ipv4Addr,
         targets: &[Ipv4Addr],
         found: &mut HashMap<Ipv4Addr, MacAddr>,
+        cancel: &AtomicBool,
     ) -> Result<(), String> {
         let config = Config {
             read_timeout: Some(Duration::from_millis(50)),
@@ -176,13 +251,16 @@ mod arp {
             Err(e) => return Err(e.to_string()),
         };
         for _ in 0..ROUNDS {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             for target in targets.iter().filter(|t| !found.contains_key(t)) {
                 if let Some(Err(e)) = tx.send_to(&request(mac, own_ip, *target), None) {
                     return Err(e.to_string());
                 }
             }
             let deadline = Instant::now() + ROUND_TIME;
-            while Instant::now() < deadline {
+            while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
                 let Ok(frame) = rx.next() else { continue }; // read timeout: look at the clock again
                 if let Some((ip, sender)) = reply(frame).filter(|(ip, _)| targets.contains(ip)) {
                     found.insert(ip, sender);

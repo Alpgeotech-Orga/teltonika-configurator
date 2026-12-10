@@ -79,6 +79,8 @@ pub enum Command {
         start: String,
         end: String,
     },
+    /// How many addresses one scan may cover; kept between 1 and [`scan::MAX_SCAN_LIMIT`].
+    SetScanLimit(usize),
 }
 
 pub const MAX_CIDR_HISTORY: usize = 5;
@@ -97,9 +99,20 @@ pub struct State {
     /// Most recently scanned CIDR ranges, newest first.
     pub cidr_history: Vec<String>,
     pub scan_range: Option<(String, String)>,
+    /// 0 (a file from before the setting existed) means [`scan::DEFAULT_SCAN_LIMIT`].
+    pub scan_limit: usize,
 }
 
 impl State {
+    /// The limit to scan with: the saved one, or the default.
+    pub fn scan_limit(&self) -> usize {
+        if self.scan_limit == 0 {
+            scan::DEFAULT_SCAN_LIMIT
+        } else {
+            self.scan_limit.min(scan::MAX_SCAN_LIMIT)
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             check_updates_at_start: true,
@@ -155,6 +168,7 @@ impl State {
                 self.cidr_history.truncate(MAX_CIDR_HISTORY);
             }
             Command::SetScanRange { start, end } => self.scan_range = Some((start, end)),
+            Command::SetScanLimit(limit) => self.scan_limit = limit.clamp(1, scan::MAX_SCAN_LIMIT),
         }
     }
 
@@ -251,6 +265,19 @@ mod tests {
     fn the_update_check_is_on_by_default_and_old_files_keep_it() {
         assert!(State::new().check_updates_at_start);
         assert!(!State::from_json(r#"{"theme": "Dark"}"#).check_updates_at_start);
+    }
+
+    #[test]
+    fn the_scan_limit_defaults_to_1024_and_stays_in_bounds() {
+        let mut s = State::new();
+        assert_eq!(s.scan_limit(), 1024);
+        assert_eq!(State::from_json(r#"{"routers": []}"#).scan_limit(), 1024);
+        s.apply(Command::SetScanLimit(4096));
+        assert_eq!(s.scan_limit(), 4096);
+        s.apply(Command::SetScanLimit(0));
+        assert_eq!(s.scan_limit(), 1);
+        s.apply(Command::SetScanLimit(usize::MAX));
+        assert_eq!(s.scan_limit(), scan::MAX_SCAN_LIMIT);
     }
 
     #[test]

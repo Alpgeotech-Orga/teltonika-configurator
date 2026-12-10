@@ -94,6 +94,7 @@ pub struct SkinButton {
     selected: bool,
     wide: bool,
     nav: bool,
+    danger: bool,
 }
 
 pub fn button(text: impl Into<String>) -> SkinButton {
@@ -103,6 +104,7 @@ pub fn button(text: impl Into<String>) -> SkinButton {
         selected: false,
         wide: false,
         nav: false,
+        danger: false,
     }
 }
 
@@ -114,6 +116,12 @@ impl SkinButton {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// A button that stops something: outlined in red.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
         self
     }
 
@@ -162,6 +170,20 @@ impl Widget for SkinButton {
                 (_, true, _) => (SURFACE, Color32::TRANSPARENT, TEXT),
                 (_, _, true) => (Color32::from_rgb(0x13, 0x15, 0x19), Color32::TRANSPARENT, TEXT),
                 _ => (Color32::TRANSPARENT, Color32::TRANSPARENT, MUTED),
+            }
+        } else if self.danger {
+            match (down, hot) {
+                (true, _) => (Color32::from_rgb(0x24, 0x0E, 0x0E), RED, RED),
+                (_, true) => (
+                    Color32::from_rgb(0x3A, 0x15, 0x15),
+                    RED,
+                    Color32::from_rgb(0xFF, 0x9A, 0x9A),
+                ),
+                _ => (
+                    Color32::from_rgb(0x2A, 0x11, 0x11),
+                    Color32::from_rgb(0xB8, 0x4A, 0x4A),
+                    RED,
+                ),
             }
         } else if self.primary {
             match (down, hot) {
