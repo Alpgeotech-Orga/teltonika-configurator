@@ -13,22 +13,12 @@ use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 /// Counts offered as buttons next to the count field.
 /// The blue panel: what can be typed into the field, as plain examples (not buttons).
-const EXAMPLES: [(&str, &str); 6] = [
-    ("192.168.1.0/24", "ein ganzes Netz (254 Adressen)"),
-    (
-        "192.168.1.77/24",
-        "dasselbe: die Adresse darf irgendein Gerät im Netz sein",
-    ),
-    ("192.168.1.1-50", "Bereich im letzten Block (50 Adressen)"),
-    (
-        "192.168.0.1-192.168.1.254",
-        "Bereich über zwei Netze (510 Adressen, dafür Anzahl 512 wählen)",
-    ),
-    (
-        "192.168.1.20",
-        "Start-IP: so viele Adressen ab dort aufwärts, wie bei Anzahl steht",
-    ),
-    ("10.111.4.20/32", "genau eine Adresse"),
+const EXAMPLES: [(&str, &str); 5] = [
+    ("192.168.1.0/24", "ganzes Netz"),
+    ("192.168.1.1-50", "Bereich"),
+    ("192.168.0.1-192.168.1.254", "über zwei Netze (Anzahl 512)"),
+    ("192.168.1.20", "ab dieser IP aufwärts (Anzahl)"),
+    ("192.168.1.20/32", "genau eine IP"),
 ];
 
 const LIMIT_PRESETS: [usize; 3] = [64, 256, 512];
@@ -412,14 +402,13 @@ impl TelcoApp {
             scroll_list(ui, "scan-history", (ui.available_height() - 24.0).max(70.0), |ui| {
                 egui::Grid::new("scan-history")
                     .striped(true)
-                    .num_columns(5)
+                    .num_columns(4)
                     .show(ui, |ui| {
-                        for title in ["Zeitpunkt", "Netzwerk", "Anzahl", "Router", ""] {
+                        for title in ["Netzwerk", "Anzahl", "Router", ""] {
                             ui.label(skin::column(title));
                         }
                         ui.end_row();
                         for record in &self.state.scan_history {
-                            ui.label(&record.at);
                             ui.label(&record.target);
                             ui.label(record.count.to_string());
                             ui.label(record.found.to_string());
