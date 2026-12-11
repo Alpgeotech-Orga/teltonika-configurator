@@ -425,3 +425,11 @@ pub fn info_dot(ui: &mut Ui, field: egui::Rect) -> Response {
     );
     response
 }
+
+/// The banner across the top of the window: a pale blue band with a line below it.
+pub fn banner_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(0xEA, 0xF3, 0xFC))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(0xA9, 0xCE, 0xEE)))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+}
