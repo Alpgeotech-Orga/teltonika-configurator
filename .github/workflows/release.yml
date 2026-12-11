@@ -63,6 +63,15 @@ jobs:
             /tr http://timestamp.digicert.com /td SHA256 target/release/telco.exe
           rm -f "$RUNNER_TEMP/cert.pfx"
       - run: cargo install cargo-packager --locked
+      # cargo-packager caches its AppImage tools with mode 0744 and appimagetool refuses the AppRun
+      # file then. The first run only fills the cache (and may fail on that check); the files get
+      # the right mode, and the real run below succeeds.
+      - name: Linux AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          cargo packager --config Packager.toml --formats appimage || true
+          chmod -R a+rX ~/.cache/.cargo-packager/AppImage
+          ls -l ~/.cache/.cargo-packager/AppImage
       - run: cargo packager --config Packager.toml --formats ${{ matrix.formats }}
       # The signed update payload the running app downloads. A missing EVERGREEN_UPDATE_KEY fails
       # the build: a release without an update signature must not exist.
