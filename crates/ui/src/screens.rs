@@ -12,22 +12,23 @@ use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 /// Counts offered as buttons next to the count field.
-/// The blue panel: usual home, office and router networks and two-block ranges. Always the same.
-const FIXED_TARGETS: [&str; 14] = [
-    "192.168.1.0/24",
-    "192.168.0.0/24",
-    "192.168.2.0/24",
-    "192.168.8.0/24",
-    "192.168.10.0/24",
-    "192.168.178.0/24",
-    "10.0.0.0/24",
-    "10.0.1.0/24",
-    "10.10.0.0/24",
-    "172.16.0.0/24",
-    "192.168.0.1-192.168.1.254",
-    "192.168.1.1-192.168.2.254",
-    "10.0.0.1-10.0.1.254",
-    "10.10.0.1-10.10.1.254",
+/// The blue panel: what can be typed into the field, as plain examples (not buttons).
+const EXAMPLES: [(&str, &str); 6] = [
+    ("192.168.1.0/24", "ein ganzes Netz (254 Adressen)"),
+    (
+        "192.168.1.77/24",
+        "dasselbe: die Adresse darf irgendein Gerät im Netz sein",
+    ),
+    ("192.168.1.1-50", "Bereich im letzten Block (50 Adressen)"),
+    (
+        "192.168.0.1-192.168.1.254",
+        "Bereich über zwei Netze (510 Adressen, dafür Anzahl 512 wählen)",
+    ),
+    (
+        "192.168.1.20",
+        "Start-IP: so viele Adressen ab dort aufwärts, wie bei Anzahl steht",
+    ),
+    ("10.111.4.20/32", "genau eine Adresse"),
 ];
 
 const LIMIT_PRESETS: [usize; 3] = [64, 256, 512];
@@ -251,42 +252,38 @@ impl TelcoApp {
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
-        let mut picked: Option<(String, bool)> = None; // (target, from the fixed panel)
         skin::info_box(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for target in FIXED_TARGETS {
-                    if ui.skin_button(target).clicked() {
-                        picked = Some((target.to_owned(), true));
+            ui.label("Beispiele für das Feld „Netzwerk“:");
+            egui::Grid::new("scan-examples")
+                .num_columns(2)
+                .spacing([16.0, 2.0])
+                .show(ui, |ui| {
+                    for (example, meaning) in EXAMPLES {
+                        ui.label(RichText::new(example).monospace().strong());
+                        ui.label(meaning);
+                        ui.end_row();
                     }
-                }
-            });
+                });
         });
+        let mut picked: Option<String> = None;
         let found_here = self.scan_suggestions();
         if !found_here.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Dieser PC und zuletzt:");
                 for cidr in found_here {
                     if ui.skin_button(&cidr).clicked() {
-                        picked = Some((cidr, false));
+                        picked = Some(cidr);
                     }
                 }
             });
         }
-        if let Some((target, fixed)) = picked {
-            // A range over two networks is 508 addresses: take the bigger size so it is accepted.
-            if parse_target(&target, self.scan.limit).is_err() && parse_target(&target, LIMIT_PRESETS[2]).is_ok() {
-                self.scan.limit = LIMIT_PRESETS[2];
-                commands.push(Command::SetScanLimit(self.scan.limit));
-            }
+        if let Some(target) = picked {
             if parse_target(&target, self.scan.limit).is_ok() {
                 self.scan.target = target.clone();
             } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
                 self.scan.target = format!("{s}-{e}");
             }
-            // The fixed panel stays as it is; only the other row is remembered.
-            if !fixed && target.contains('/') {
-                commands.push(Command::AddCidrToHistory(target));
-            }
+            commands.push(Command::AddCidrToHistory(target));
         }
 
         let ctx = ui.ctx().clone();
