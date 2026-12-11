@@ -307,8 +307,11 @@ impl TelcoApp {
         let mut commands = Vec::new();
         self.handle_messages(&mut commands);
 
+        egui::Panel::top("menubar")
+            .frame(skin::menubar_frame())
+            .show(ui, |ui| self.show_menubar(ui));
         egui::Panel::bottom("active-router")
-            .frame(skin::backdrop_frame(8.0))
+            .frame(skin::statusbar_frame())
             .show(ui, |ui| self.show_active_router(ui));
         egui::Panel::left("menu")
             .frame(skin::sidebar_frame())
@@ -379,6 +382,36 @@ impl TelcoApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.weak(format!("Version {}", telco_core::version()));
             self.show_updates(ui);
+        });
+    }
+
+    /// The classic menu bar: file, go to, help.
+    fn show_menubar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Datei", |ui| {
+                if ui.button("Beenden").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Gehe zu", |ui| {
+                for (screen, name) in [
+                    (Screen::Routers, "Letzte Verbindungen"),
+                    (Screen::Scan, "Router scannen"),
+                    (Screen::Status, "Status"),
+                    (Screen::Wireguard, "WireGuard importieren"),
+                ] {
+                    if ui.selectable_label(self.screen == screen, name).clicked() {
+                        self.go(screen, &ctx);
+                    }
+                }
+            });
+            ui.menu_button("Hilfe", |ui| {
+                ui.label(format!("TelCo {}", telco_core::version()));
+                if ui.button("Nach Updates suchen").clicked() {
+                    self.updater.check();
+                }
+            });
         });
     }
 

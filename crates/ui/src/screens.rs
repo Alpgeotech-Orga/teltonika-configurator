@@ -21,6 +21,8 @@ pub(crate) struct ScanUi {
     pub limit: usize,
     /// What the running scan was started with, for the list of recent searches.
     pub last_run: Option<(String, usize)>,
+    /// How many addresses the last scan asked.
+    pub scanned: usize,
     /// Set to stop the scan that is running; `Some` while one runs.
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The last scan was stopped by the user.
@@ -50,6 +52,7 @@ impl ScanUi {
                 .unwrap_or(telco_core::scan::DEFAULT_SCAN_LIMIT),
             cancel: None,
             last_run: None,
+            scanned: 0,
             cancelled: false,
             running: false,
             results: None,
@@ -357,7 +360,7 @@ impl TelcoApp {
                     ui.end_row();
                     for record in &self.state.scan_history {
                         ui.label(&record.at);
-                        ui.label(RichText::new(&record.target).monospace());
+                        ui.label(&record.target);
                         ui.label(record.count.to_string());
                         ui.label(record.found.to_string());
                         if ui.add_enabled(!self.scan.running, skin::button("Erneut")).clicked() {
@@ -379,6 +382,7 @@ impl TelcoApp {
         let (start, end) = (self.scan.target.trim().to_owned(), String::new());
         let limit = self.scan.limit;
         self.scan.last_run = Some((start.clone(), limit));
+        self.scan.scanned = telco_core::scan::parse_target(&start, limit).map_or(0, |hosts| hosts.len());
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.scan.cancel = Some(cancel.clone());
         self.scan.cancelled = false;
@@ -408,31 +412,56 @@ impl TelcoApp {
                 }
             });
         }
+        let online = found.len();
+        let offline = self.scan.scanned.saturating_sub(online);
+        ui.label(RichText::new(format!("{online} online, {offline} ohne Antwort oder kein Teltonika")).strong());
         if found.is_empty() {
             ui.label("Keine Teltonika-Router gefunden.");
             return;
         }
-        ui.label(RichText::new(format!("{} Router gefunden", found.len())).strong());
-        for (ip, mac) in found {
-            ui.horizontal(|ui| {
-                ui.label(if mac.is_empty() {
-                    format!("{ip}   (MAC nicht sichtbar)")
-                } else {
-                    format!("{ip}   ({mac})")
-                });
-                let known = self.state.router(&ip.to_string()).is_some();
-                if ui
-                    .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
-                    .clicked()
-                {
-                    if known {
-                        commands.push(Command::SelectRouter(ip.to_string()));
-                    } else {
-                        self.scan.adding = Some((ip, mac.clone(), "admin".into()));
-                    }
-                }
+        egui::Frame::new()
+            .fill(egui::Color32::WHITE)
+            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0xA0, 0xA0, 0xA0)))
+            .inner_margin(egui::Margin::same(4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::Grid::new("scan-results")
+                    .striped(true)
+                    .num_columns(5)
+                    .spacing([18.0, 6.0])
+                    .show(ui, |ui| {
+                        for title in ["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""] {
+                            ui.label(skin::column(title));
+                        }
+                        ui.end_row();
+                        for (ip, mac) in found {
+                            let known = self.state.router(&ip.to_string());
+                            ui.horizontal(|ui| {
+                                skin::square(ui, skin::GREEN);
+                                ui.label("Online");
+                            });
+                            ui.label(ip.to_string());
+                            ui.label(
+                                known
+                                    .and_then(|r| r.device_name.clone())
+                                    .unwrap_or_else(|| "Teltonika-Router".to_owned()),
+                            );
+                            ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
+                            let known = known.is_some();
+                            if ui
+                                .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
+                                .clicked()
+                            {
+                                if known {
+                                    commands.push(Command::SelectRouter(ip.to_string()));
+                                } else {
+                                    self.scan.adding = Some((ip, mac.clone(), "admin".into()));
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
             });
-        }
     }
 
     fn show_adding(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {

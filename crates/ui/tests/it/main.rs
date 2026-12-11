@@ -80,7 +80,7 @@ fn the_scan_screen_lists_the_recent_searches() {
     }));
     h.get_by_label("Router scannen").click();
     h.run();
-    h.get_by_label("LETZTE SUCHEN");
+    h.get_by_label("Letzte Suchen");
     h.get_by_label("10.111.4.0/24");
     h.get_by_label("Erneut");
 }
