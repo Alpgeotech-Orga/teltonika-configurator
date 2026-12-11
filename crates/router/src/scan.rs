@@ -62,11 +62,13 @@ fn ping(ip: Ipv4Addr) {
     } else {
         cmd.args(["-c", "1", "-W", "1"]);
     }
-    let _ = cmd
+    let answered = cmd
         .arg(ip.to_string())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|status| status.success());
+    crate::trace!("ping {ip}: {}", if answered { "Antwort" } else { "keine Antwort" });
 }
 
 /// `(ip, mac)` of the Teltonika devices in `start..=end` that answered. The MAC is empty when it could
@@ -84,11 +86,30 @@ pub fn scan_ip_range(
     cancel: &AtomicBool,
 ) -> Result<(Vec<(Ipv4Addr, String)>, Method), Error> {
     let hosts = hosts_in_range(start, end, limit).map_err(|e| Error::Scan(e.to_string()))?;
+    crate::trace!("Scan {start}: {} Adressen (Limit {limit})", hosts.len());
     let (seen, method) = match arp::scan(&hosts, cancel) {
         Ok(found) => (found, Method::Arp),
         // no raw access (no Npcap / no rights) or a routed range: use the slow way
-        Err(_) => (fallback_scan(&hosts, cancel), Method::Ping),
+        // Behind a router or a VPN there is no ARP and no MAC: pinging would only cost time.
+        Err(why) if why == arp::NOT_LOCAL => {
+            crate::trace!("Bereich liegt hinter einem Router oder VPN: nur HTTPS-Erkennung");
+            (Vec::new(), Method::Https)
+        }
+        Err(why) => {
+            crate::trace!("ARP nicht möglich ({why}): Ping-Sweep und ARP-Tabelle");
+            (fallback_scan(&hosts, cancel), Method::Ping)
+        }
     };
+    for (ip, mac) in &seen {
+        crate::trace!(
+            "{ip} hat MAC {mac}: {}",
+            if is_teltonika_mac(mac) {
+                "Teltonika"
+            } else {
+                "kein Teltonika-Präfix"
+            }
+        );
+    }
     let macs: HashMap<Ipv4Addr, String> = seen.iter().cloned().collect();
     let mut found: Vec<(Ipv4Addr, String)> = seen.into_iter().filter(|(_, mac)| is_teltonika_mac(mac)).collect();
     // The MAC says nothing across a VPN or a router, and new devices use other prefixes:
@@ -98,10 +119,12 @@ pub fn scan_ip_range(
         .copied()
         .filter(|ip| !found.iter().any(|(f, _)| f == ip))
         .collect();
+    crate::trace!("HTTPS-Erkennung für {} weitere Adressen", rest.len());
     for ip in probe_rutos(&rest, cancel) {
         found.push((ip, macs.get(&ip).cloned().unwrap_or_default()));
     }
     found.sort();
+    crate::trace!("Scan fertig: {} Router gefunden", found.len());
     Ok((found, method))
 }
 
@@ -112,6 +135,8 @@ pub enum Method {
     Arp,
     /// Ping sweep plus the system's ARP table (slow).
     Ping,
+    /// Only the HTTPS check: the range lies behind a router or a VPN, where no MAC is visible.
+    Https,
 }
 
 /// Whether the fast ARP scan can run: always true off Windows, on Windows only with Npcap installed
@@ -160,11 +185,14 @@ fn fallback_scan(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> Vec<(Ipv4Addr, Stri
     } else {
         command("arp").arg("-an").output()
     };
-    arp.map(|o| parse_arp(&String::from_utf8_lossy(&o.stdout)))
+    let table: Vec<(Ipv4Addr, String)> = arp
+        .map(|o| parse_arp(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default()
         .into_iter()
         .filter(|(ip, _)| hosts.contains(ip))
-        .collect()
+        .collect();
+    crate::trace!("arp -a: {} Einträge im Bereich", table.len());
+    table
 }
 
 mod arp {
@@ -200,6 +228,9 @@ mod arp {
         true
     }
 
+    /// The error of [`scan`] for a range that no local network contains.
+    pub const NOT_LOCAL: &str = "Der Bereich liegt in keinem lokalen Subnetz";
+
     pub fn scan(hosts: &[Ipv4Addr], cancel: &AtomicBool) -> Result<Vec<(Ipv4Addr, String)>, String> {
         if !npcap_installed() {
             return Err("Npcap is not installed".into());
@@ -225,10 +256,16 @@ mod arp {
                 continue;
             }
             reachable = true;
+            crate::trace!(
+                "ARP über {} ({}, MAC {mac}): {} Adressen",
+                iface.name,
+                net.0,
+                targets.len()
+            );
             scan_interface(&iface, mac, net.0, &targets, &mut found, cancel)?;
         }
         if !reachable {
-            return Err("Der Bereich liegt in keinem lokalen Subnetz".into());
+            return Err(NOT_LOCAL.into());
         }
         Ok(found.into_iter().map(|(ip, mac)| (ip, mac.to_string())).collect())
     }
@@ -263,6 +300,7 @@ mod arp {
             while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
                 let Ok(frame) = rx.next() else { continue }; // read timeout: look at the clock again
                 if let Some((ip, sender)) = reply(frame).filter(|(ip, _)| targets.contains(ip)) {
+                    crate::trace!("ARP-Antwort {ip} = {sender}");
                     found.insert(ip, sender);
                 }
             }

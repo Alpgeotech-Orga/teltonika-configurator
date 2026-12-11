@@ -352,6 +352,9 @@ impl TelcoApp {
             ui.weak(match method {
                 telco_router::scan::Method::Arp => "Methode: ARP-Scan + HTTPS-Erkennung",
                 telco_router::scan::Method::Ping => "Methode: Ping (langsam) + HTTPS-Erkennung",
+                telco_router::scan::Method::Https => {
+                    "Methode: HTTPS-Erkennung (Netz hinter Router oder VPN, keine MAC sichtbar)"
+                }
             });
         }
         if found.is_empty() {

@@ -14,10 +14,12 @@ pub struct Session {
     token: Option<String>,
 }
 
-/// Whether the REST body of an unauthenticated `GET /api/` is the one RutOS sends.
+/// Whether the REST body of an unauthenticated `GET /api/` is one RutOS sends: its JSON error envelope,
+/// either "endpoint not specified" (a request error) or "missing bearer token" (an authorization error).
 pub fn is_rutos_body(body: &str) -> bool {
     let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-    compact.contains("\"success\":false") && compact.contains("\"source\":\"Request\"")
+    compact.contains("\"success\":false")
+        && (compact.contains("\"source\":\"Request\"") || compact.contains("\"source\":\"Authorization\""))
 }
 
 /// Asks `host` for `GET /api/` without logging in: a RutOS router answers with a typical JSON error.
@@ -25,20 +27,33 @@ pub fn is_rutos_body(body: &str) -> bool {
 pub fn is_rutos(host: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(TlsConfig::builder().disable_verification(true).build())
-        .timeout_connect(Some(Duration::from_millis(900)))
-        .timeout_global(Some(Duration::from_millis(2500)))
+        .timeout_connect(Some(Duration::from_millis(1500)))
+        .timeout_global(Some(Duration::from_secs(6)))
         .http_status_as_error(false)
         .build()
         .into();
-    let Ok(mut response) = agent.get(&format!("https://{host}/api/")).call() else {
-        return false;
+    let url = format!("https://{host}/api/");
+    let mut response = match agent.get(&url).call() {
+        Ok(response) => response,
+        Err(e) => {
+            crate::trace!("GET {url} -> keine Antwort ({e})");
+            return false;
+        }
     };
-    response
+    let status = response.status().as_u16();
+    let body = response
         .body_mut()
         .with_config()
         .limit(8192)
         .read_to_string()
-        .is_ok_and(|body| is_rutos_body(&body))
+        .unwrap_or_default();
+    let rutos = is_rutos_body(&body);
+    let shown: String = body.chars().filter(|c| !c.is_control()).take(70).collect();
+    crate::trace!(
+        "GET {url} -> HTTP {status} {} ({shown})",
+        if rutos { "= RutOS" } else { "kein RutOS" }
+    );
+    rutos
 }
 
 impl Session {
@@ -77,6 +92,8 @@ impl Session {
 impl Api for Session {
     fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, Error> {
         let url = format!("{}{path}", self.base);
+        // The body is left out of the trace: a login carries the password.
+        crate::trace!("{method:?} {url}");
         let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
         let net = |e: ureq::Error| Error::Network(e.to_string());
         let mut response = match method {
@@ -101,6 +118,7 @@ impl Api for Session {
                 }
             }
         };
+        crate::trace!("  -> HTTP {}", response.status().as_u16());
         let text = response.body_mut().read_to_string().map_err(net)?;
         serde_json::from_str(&text).map_err(|_| Error::Network("Antwort ist kein JSON (kein RutOS-Router?)".into()))
     }
@@ -152,7 +170,12 @@ mod tests {
         assert!(is_rutos_body(
             "{ \"success\": false, \"errors\": [ { \"source\": \"Request\" } ] }"
         ));
+        // Newer firmware answers an unauthenticated request with an authorization error.
+        assert!(is_rutos_body(
+            r#"{"success":false,"errors":[{"source":"Authorization","code":121,"error":"Missing bearer token"}]}"#
+        ));
         assert!(!is_rutos_body("<html><title>Router</title></html>"));
+        assert!(!is_rutos_body("Not Found"));
         assert!(!is_rutos_body(r#"{"success":true}"#));
     }
 }

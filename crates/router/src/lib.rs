@@ -3,6 +3,7 @@
 //! The operations in [`ops`] work on the [`Api`] trait, so tests run against a fake router.
 
 pub mod client;
+pub mod log;
 pub mod ops;
 pub mod scan;
 
