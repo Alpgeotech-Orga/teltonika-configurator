@@ -92,6 +92,10 @@ pub struct TelcoApp {
     /// Set by a screen that wants the active router contacted once (e.g. after adding it).
     probe_after_frame: bool,
     wg: screens::WgUi,
+    /// The update version the user declined in this session; it is not offered again until the next start.
+    update_declined: Option<String>,
+    /// The user pressed "Aktualisieren", so a failure is worth showing.
+    update_accepted: bool,
 }
 
 impl Default for TelcoApp {
@@ -121,6 +125,8 @@ impl TelcoApp {
             auto_refresh: true,
             probe_after_frame: false,
             wg: screens::WgUi::default(),
+            update_declined: None,
+            update_accepted: false,
         }
     }
 
@@ -342,6 +348,9 @@ impl TelcoApp {
                 });
             });
         self.show_password_prompt(ui.ctx());
+        if self.prompt.is_none() {
+            self.show_update_popup(ui.ctx());
+        }
 
         for command in commands {
             self.state.apply(command);
@@ -387,10 +396,6 @@ impl TelcoApp {
                 self.go(screen, &ctx);
             }
         }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.weak(format!("Version {}", telco_core::version()));
-            self.show_updates(ui);
-        });
     }
 
     /// The classic menu bar: file, go to, help.
@@ -416,9 +421,7 @@ impl TelcoApp {
             });
             ui.menu_button("Hilfe", |ui| {
                 ui.label(format!("TelCo {}", telco_core::version()));
-                if ui.button("Nach Updates suchen").clicked() {
-                    self.updater.check();
-                }
+                self.show_update_menu(ui);
             });
         });
     }
@@ -440,7 +443,12 @@ impl TelcoApp {
                 skin::AMBER,
             ),
         };
-        skin::display(ui, lamp, &text);
+        ui.horizontal(|ui| {
+            skin::display(ui, lamp, &text);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("Version {}", telco_core::version()));
+            });
+        });
     }
 
     fn show_password_prompt(&mut self, ctx: &egui::Context) {
@@ -482,64 +490,120 @@ impl TelcoApp {
         }
     }
 
-    /// The update section: what is going on, and the one button that moves it on.
-    fn show_updates(&mut self, ui: &mut egui::Ui) {
+    /// The update entries of the help menu: look now, and look at every start.
+    fn show_update_menu(&mut self, ui: &mut egui::Ui) {
         use telco_update::Status as U;
         let status = self.updater.poll().clone();
-        let mut restart = false;
-        match &status {
-            U::Unavailable(_) => {}
-            U::UpToDate | U::Idle | U::Failed(_) => {
-                if ui.skin_button("Nach Updates suchen").clicked() {
-                    self.updater.check();
-                }
-            }
-            U::Checking => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Suche Updates…");
-                });
-            }
-            U::Available { version, .. } => {
-                if ui.skin_button(format!("Auf {version} aktualisieren")).clicked() {
-                    self.updater.download(true);
-                }
-            }
-            U::Downloading { version } => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("Lade {version}…"));
-                });
-            }
-            U::Ready { version } => {
-                if ui.skin_button(format!("Neustart für Update auf {version}")).clicked() {
-                    restart = true;
-                }
-            }
-            U::Restarting => {
-                ui.label("Neustart…");
-            }
+        if matches!(status, U::Unavailable(_)) {
+            ui.weak("Updates sind in diesem Build nicht eingerichtet.");
+            return;
+        }
+        let checking = matches!(status, U::Checking);
+        if ui
+            .add_enabled(!checking, egui::Button::new("Nach Updates suchen"))
+            .clicked()
+        {
+            self.update_declined = None;
+            self.updater.check();
+            ui.close();
         }
         match &status {
+            U::Checking => {
+                ui.weak("Suche Updates…");
+            }
             U::UpToDate => {
                 ui.weak("TelCo ist aktuell.");
             }
             U::Failed(why) => {
-                ui.colored_label(ui.visuals().error_fg_color, format!("Update fehlgeschlagen: {why}"));
+                ui.colored_label(ui.visuals().error_fg_color, format!("Suche fehlgeschlagen: {why}"));
             }
             _ => {}
         }
-        if !matches!(status, U::Unavailable(_)) {
-            let mut at_start = self.state.check_updates_at_start;
-            if ui.checkbox(&mut at_start, "Beim Start suchen").changed() {
-                self.state.apply(Command::SetCheckUpdatesAtStart(at_start));
+        let mut at_start = self.state.check_updates_at_start;
+        if ui.checkbox(&mut at_start, "Beim Start suchen").changed() {
+            self.state.apply(Command::SetCheckUpdatesAtStart(at_start));
+        }
+    }
+
+    /// The pop-up that appears only when there is something to do: a new version, the download, a failure.
+    fn show_update_popup(&mut self, ctx: &egui::Context) {
+        use telco_update::Status as U;
+        let status = self.updater.poll().clone();
+        let mut accept = false;
+        let mut decline = false;
+        let mut restart = false;
+        match &status {
+            U::Available { version, notes } if self.update_declined.as_deref() != Some(version.as_str()) => {
+                egui::Modal::new(egui::Id::NULL.with("update-available")).show(ctx, |ui| {
+                    ui.set_width(380.0);
+                    ui.heading("Neues Update verfügbar");
+                    ui.label(format!(
+                        "TelCo {version} ist da. Installiert ist {}.",
+                        telco_core::version()
+                    ));
+                    // GitHub's generated "Full Changelog" link line is noise in a pop-up.
+                    let notes: String = notes
+                        .lines()
+                        .filter(|line| !line.contains("Full Changelog"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if !notes.trim().is_empty() {
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                            ui.weak(notes.trim());
+                        });
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        accept = ui.add(skin::button("Aktualisieren").primary()).clicked();
+                        decline = ui.skin_button("Ablehnen").clicked();
+                    });
+                });
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    decline = true;
+                }
             }
+            U::Downloading { version } => {
+                egui::Modal::new(egui::Id::NULL.with("update-download")).show(ctx, |ui| {
+                    ui.set_width(300.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(format!("Lade TelCo {version}…"));
+                    });
+                });
+            }
+            U::Ready { version } => {
+                egui::Modal::new(egui::Id::NULL.with("update-ready")).show(ctx, |ui| {
+                    ui.set_width(300.0);
+                    ui.label(format!("TelCo {version} ist geladen."));
+                    restart = ui.add(skin::button("Neu starten").primary()).clicked();
+                });
+            }
+            U::Failed(why) if self.update_accepted => {
+                egui::Modal::new(egui::Id::NULL.with("update-failed")).show(ctx, |ui| {
+                    ui.set_width(380.0);
+                    ui.heading("Update fehlgeschlagen");
+                    ui.colored_label(ui.visuals().error_fg_color, why);
+                    if ui.skin_button("Schließen").clicked() {
+                        self.update_accepted = false;
+                        self.updater.check();
+                    }
+                });
+            }
+            _ => {}
+        }
+        if accept {
+            self.update_accepted = true;
+            self.updater.download(true);
+        }
+        if decline && let U::Available { version, .. } = &status {
+            self.update_declined = Some(version.clone());
         }
         if restart {
             self.updater.install_and_restart();
         }
         if matches!(self.updater.status(), U::Restarting) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
