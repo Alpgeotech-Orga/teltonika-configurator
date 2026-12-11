@@ -11,8 +11,8 @@ use telco_core::{Command, RouterEntry, State};
 use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
-/// Counts offered as buttons next to the count field: one address, 264 and the default.
-const LIMIT_PRESETS: [usize; 3] = [1, 264, telco_core::scan::DEFAULT_SCAN_LIMIT];
+/// Counts offered as buttons next to the count field.
+const LIMIT_PRESETS: [usize; 3] = [64, 265, 516];
 
 pub(crate) struct ScanUi {
     /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
@@ -225,7 +225,7 @@ impl TelcoApp {
         skin::heading(ui, "Router scannen");
         hint(
             ui,
-            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Eingabe: ein Netz (10.0.0.0/24), ein Bereich (10.0.0.1-50 oder 10.0.0.1-10.0.1.20) oder eine Start-IP: dann werden so viele Adressen ab dort aufwärts abgefragt, wie bei \"Adressen\" steht (1 = nur diese).",
+            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Eingabe: ein Netz (10.0.0.0/24), ein Bereich (10.0.0.1-50 oder 10.0.0.1-10.0.1.20) oder eine Start-IP: dann werden so viele Adressen ab dort aufwärts abgefragt, wie bei \"Anzahl\" steht (1 = nur diese).",
         );
 
         let ctx = ui.ctx().clone();
@@ -258,7 +258,7 @@ impl TelcoApp {
             }
         });
         ui.horizontal(|ui| {
-            let label = ui.label("Adressen");
+            let label = ui.label("Anzahl");
             let before = self.scan.limit;
             ui.add(
                 egui::DragValue::new(&mut self.scan.limit)
