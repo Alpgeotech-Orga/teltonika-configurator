@@ -327,21 +327,31 @@ impl TelcoApp {
         ui.horizontal(|ui| {
             let label = ui.label("Netzwerk");
             let field = ui
-                .add(egui::TextEdit::singleline(&mut self.scan.target).desired_width(260.0))
-                .labelled_by(label.id)
-                .on_hover_ui(|ui| {
-                    ui.label("Was hier eingegeben werden kann:");
-                    egui::Grid::new("scan-examples")
-                        .num_columns(2)
-                        .spacing([16.0, 2.0])
-                        .show(ui, |ui| {
-                            for (example, meaning) in EXAMPLES {
-                                ui.label(RichText::new(example).monospace().strong());
-                                ui.label(meaning);
-                                ui.end_row();
-                            }
-                        });
-                });
+                .add(
+                    egui::TextEdit::singleline(&mut self.scan.target)
+                        .desired_width(260.0)
+                        // room for the info circle at the right end
+                        .margin(egui::Margin {
+                            left: 4,
+                            right: 30,
+                            top: 2,
+                            bottom: 2,
+                        }),
+                )
+                .labelled_by(label.id);
+            skin::info_dot(ui, field.rect).on_hover_ui(|ui| {
+                ui.label("Was hier eingegeben werden kann:");
+                egui::Grid::new("scan-examples")
+                    .num_columns(2)
+                    .spacing([16.0, 2.0])
+                    .show(ui, |ui| {
+                        for (example, meaning) in EXAMPLES {
+                            ui.label(RichText::new(example).monospace().strong());
+                            ui.label(meaning);
+                            ui.end_row();
+                        }
+                    });
+            });
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if self.scan.running {
                 // The same button stops the scan; it waits for the requests already on their way.

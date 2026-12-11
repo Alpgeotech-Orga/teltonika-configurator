@@ -397,3 +397,27 @@ pub fn statusbar_frame() -> egui::Frame {
         .stroke(Stroke::new(1.0, BORDER_HOT))
         .inner_margin(egui::Margin::symmetric(10, 4))
 }
+
+/// A small blue circle with an "i" inside the right end of a text field (`field` is its rectangle).
+/// Hover it for the help; the response is for `on_hover_ui`.
+pub fn info_dot(ui: &mut Ui, field: egui::Rect) -> Response {
+    let radius = 8.0;
+    let center = egui::pos2(field.right() - radius - 8.0, field.center().y);
+    let rect = egui::Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
+    let response = ui.interact(rect, ui.next_auto_id().with("info-dot"), Sense::hover());
+    let fill = if response.hovered() {
+        Color32::from_rgb(0x10, 0x6E, 0xBE)
+    } else {
+        BLUE
+    };
+    let painter = ui.painter();
+    painter.circle_filled(center, radius, fill);
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        "i",
+        FontId::proportional(13.0),
+        Color32::WHITE,
+    );
+    response
+}
