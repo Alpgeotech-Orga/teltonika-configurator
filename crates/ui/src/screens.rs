@@ -209,12 +209,15 @@ impl TelcoApp {
     }
 
     /// Own subnets, recently scanned ranges and subnets of known routers, without repeats.
-    fn scan_suggestions(&self) -> Vec<String> {
+    /// What the blue panel offers: `(text shown, what goes into the field)`. Known and local networks
+    /// first, then for each of those a range over it and the next network, so two blocks are one click.
+    fn scan_suggestions(&self) -> Vec<(String, String)> {
         let known = self.state.routers.iter().filter_map(|r| {
             let o = r.host.parse::<Ipv4Addr>().ok()?.octets();
             Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
         });
-        let mut all: Vec<String> = Vec::new();
+        let mut nets: Vec<String> = Vec::new();
+        let is_net = |text: &String| text.contains('/');
         for cidr in self
             .state
             .cidr_history
@@ -223,8 +226,24 @@ impl TelcoApp {
             .chain(self.scan.local_subnets.iter().cloned())
             .chain(known)
         {
-            if !all.contains(&cidr) {
-                all.push(cidr);
+            if is_net(&cidr) && !nets.contains(&cidr) {
+                nets.push(cidr);
+            }
+        }
+        let mut all: Vec<(String, String)> = nets.iter().map(|n| (n.clone(), n.clone())).collect();
+        for net in &nets {
+            let Some((ip, prefix)) = net.split_once('/') else {
+                continue;
+            };
+            let (Ok(ip), Ok(24)) = (ip.parse::<Ipv4Addr>(), prefix.parse::<u8>()) else {
+                continue;
+            };
+            let o = ip.octets();
+            if o[2] < 255 {
+                let range = format!("{}.{}.{}.1-{}.{}.{}.254", o[0], o[1], o[2], o[0], o[1], o[2] + 1);
+                if !all.iter().any(|(shown, _)| *shown == range) {
+                    all.push((range.clone(), range));
+                }
             }
         }
         all
@@ -232,26 +251,33 @@ impl TelcoApp {
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
-        hint(
-            ui,
-            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Eingabe: ein Netz (10.0.0.0/24), ein Bereich (10.0.0.1-50 oder 10.0.0.1-10.0.1.20) oder eine Start-IP: dann werden so viele Adressen ab dort aufwärts abgefragt, wie bei \"Anzahl\" steht (1 = nur diese).",
-        );
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Vorschläge:");
-            for cidr in self.scan_suggestions() {
-                if ui.skin_button(&cidr).clicked() {
-                    self.scan.target = if parse_target(&cidr, self.scan.limit).is_ok() {
-                        cidr.clone()
-                    } else if let Ok((s, e)) = suggested_range(&cidr, self.scan.limit) {
-                        format!("{s}-{e}")
-                    } else {
-                        continue;
-                    };
-                    commands.push(Command::AddCidrToHistory(cidr));
+        let mut picked: Option<(String, String)> = None;
+        skin::info_box(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Vorschläge:");
+                for (shown, target) in self.scan_suggestions() {
+                    if ui.skin_button(&shown).clicked() {
+                        picked = Some((shown, target));
+                    }
                 }
-            }
+            });
         });
+        if let Some((shown, target)) = picked {
+            // Two blocks are 508 addresses: take the bigger size so the range is accepted.
+            if parse_target(&target, self.scan.limit).is_err() && parse_target(&target, LIMIT_PRESETS[2]).is_ok() {
+                self.scan.limit = LIMIT_PRESETS[2];
+                commands.push(Command::SetScanLimit(self.scan.limit));
+            }
+            if parse_target(&target, self.scan.limit).is_ok() {
+                self.scan.target = target;
+            } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
+                self.scan.target = format!("{s}-{e}");
+            }
+            // Only networks are remembered; the ranges are made from them again.
+            if shown.contains('/') {
+                commands.push(Command::AddCidrToHistory(shown));
+            }
+        }
 
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {

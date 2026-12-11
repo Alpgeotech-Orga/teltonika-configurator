@@ -324,21 +324,30 @@ pub fn nav_title(ui: &mut Ui, text: &str) {
     ui.label(caps(text, 12.0).strong().color(MUTED));
 }
 
-/// A hint on a quiet panel with a blue marker.
-pub fn info(ui: &mut Ui, text: &str) {
-    egui::Frame::new()
+/// A quiet blue panel for hints and quick choices.
+pub fn info_box<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let out = egui::Frame::new()
         .fill(Color32::from_rgb(0xEA, 0xF3, 0xFC))
         .stroke(Stroke::new(1.0, Color32::from_rgb(0xA9, 0xCE, 0xEE)))
         .corner_radius(CornerRadius::same(RADIUS))
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                square(ui, BLUE);
-                ui.label(RichText::new(text).color(Color32::from_rgb(0x1F, 0x3A, 0x5A)));
-            });
-        });
+            add_contents(ui)
+        })
+        .inner;
     ui.add_space(6.0);
+    out
+}
+
+/// A hint in the blue panel with a marker.
+pub fn info(ui: &mut Ui, text: &str) {
+    info_box(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            square(ui, BLUE);
+            ui.label(RichText::new(text).color(Color32::from_rgb(0x1F, 0x3A, 0x5A)));
+        });
+    });
 }
 
 /// A small rounded square in a status colour, like the markers in a control room.
