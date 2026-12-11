@@ -143,7 +143,15 @@ fn data_table(
     // Cells stay on one line; the columns take the width of their content and keep a good distance.
     ui.scope(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.spacing_mut().item_spacing.x = 56.0;
+        // Roomy columns while they fit; in a narrow window they move closer instead of being cut off.
+        let count = titles.len() as f32;
+        let roomy = count * 120.0 + (count - 1.0) * 56.0 + 24.0;
+        let (gap, min_width) = if ui.available_width() >= roomy {
+            (56.0, 120.0)
+        } else {
+            (18.0, 64.0)
+        };
+        ui.spacing_mut().item_spacing.x = gap;
         let mut table = egui_extras::TableBuilder::new(ui)
             .id_salt(id)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -155,9 +163,9 @@ fn data_table(
         for index in 0..titles.len() {
             // The last column takes the rest, so the table always reaches the right edge.
             table = table.column(if index + 1 == titles.len() {
-                egui_extras::Column::remainder().at_least(120.0)
+                egui_extras::Column::remainder().at_least(min_width)
             } else {
-                egui_extras::Column::auto().at_least(120.0)
+                egui_extras::Column::auto().at_least(min_width)
             });
         }
         table
@@ -513,16 +521,11 @@ impl TelcoApp {
             "scan-results",
             // the rows take what is left below the counters (minus the title row and margins)
             results_room,
-            &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
+            &["IP-Adresse", "Gerät", "MAC-Adresse", ""],
             found.len(),
             |mut row, index| {
                 let (ip, mac) = &found[index];
                 let known = self.state.router(&ip.to_string());
-                row.col(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    skin::square(ui, skin::GREEN);
-                    ui.label("Online");
-                });
                 row.col(|ui| {
                     ui.label(ip.to_string());
                 });
