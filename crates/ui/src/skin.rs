@@ -440,27 +440,30 @@ pub fn paste_icon(ui: &mut Ui, rect: egui::Rect) -> Response {
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Einfügen"));
     let hot = response.hovered();
     let down = response.is_pointer_button_down_on();
-    let (fill, edge) = match (down, hot) {
-        (true, _) => (SELECTION, BLUE),
-        (_, true) => (SURFACE_HOT, BLUE),
-        _ => (SURFACE, BORDER),
+    // Flat: a background only while the pointer is on it.
+    let fill = match (down, hot) {
+        (true, _) => SELECTION,
+        (_, true) => SURFACE_HOT,
+        _ => Color32::TRANSPARENT,
     };
+    let ink = if hot { BLUE } else { Color32::from_rgb(0x4A, 0x4A, 0x4A) };
     let painter = ui.painter();
-    painter.rect(rect, 2.0, fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
-    // the clipboard: a board with a clip on top and two lines of text
+    painter.rect_filled(rect, 3.0, fill);
     let c = rect.center();
-    let ink = if hot { BLUE } else { TEXT };
-    let board = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 1.0), egui::vec2(10.0, 12.0));
-    painter.rect_stroke(board, 1.5, Stroke::new(1.3, ink), egui::StrokeKind::Inside);
-    let clip = egui::Rect::from_center_size(egui::pos2(c.x, board.top()), egui::vec2(5.0, 3.5));
-    painter.rect_filled(clip, 1.0, ink);
-    for dy in [-0.5, 2.5] {
+    // the board: an outline with rounded corners, a little lower than the middle
+    let board = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 1.5), egui::vec2(13.0, 15.0));
+    painter.rect_stroke(board, 2.0, Stroke::new(1.5, ink), StrokeKind::Inside);
+    // the clip on top: a filled tab that overlaps the board's edge
+    let clip = egui::Rect::from_center_size(egui::pos2(c.x, board.top()), egui::vec2(7.0, 4.0));
+    painter.rect_filled(clip, 1.5, ink);
+    // two lines of text on the board
+    for dy in [1.0, 4.5] {
         painter.line_segment(
             [
-                egui::pos2(c.x - 2.5, c.y + 1.0 + dy),
-                egui::pos2(c.x + 2.5, c.y + 1.0 + dy),
+                egui::pos2(c.x - 3.0, board.top() + 5.0 + dy),
+                egui::pos2(c.x + 3.0, board.top() + 5.0 + dy),
             ],
-            Stroke::new(1.0, ink),
+            Stroke::new(1.2, ink),
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)

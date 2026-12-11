@@ -458,6 +458,10 @@ impl TelcoApp {
         egui::Modal::new(egui::Id::unique("password")).show(ctx, |ui| {
             ui.set_width(320.0);
             let for_label = ui.label(format!("Passwort für {host}"));
+            // Pasting replaces what was typed before, by button or by Ctrl+V.
+            if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))) {
+                prompt.input.clear();
+            }
             let edit = ui
                 .add(
                     egui::TextEdit::singleline(&mut prompt.input)
@@ -478,8 +482,8 @@ impl TelcoApp {
             // A small paste button inside the right end of the field.
             let rect = edit.rect;
             let paste_rect = egui::Rect::from_min_max(
-                egui::pos2(rect.right() - 30.0, rect.top() + 4.0),
-                egui::pos2(rect.right() - 6.0, rect.bottom() - 4.0),
+                egui::pos2(rect.right() - 32.0, rect.top() + 3.0),
+                egui::pos2(rect.right() - 4.0, rect.bottom() - 3.0),
             );
             let paste = skin::paste_icon(ui, paste_rect).on_hover_text("Aus der Zwischenablage einfügen");
             if paste.clicked() {
