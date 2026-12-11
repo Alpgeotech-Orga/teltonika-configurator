@@ -6,7 +6,7 @@ product-name = "TelCo"
 # Reverse-DNS id, fixed before the first public release: changing it later makes installers treat
 # the app as a different one.
 identifier = "io.github.roggiii.telco-ui"
-version = "0.1.4"
+version = "0.1.5"
 description = "TelCo desktop app"
 authors = ["TelCo contributors"]
 license-file = "LICENSE-MIT"

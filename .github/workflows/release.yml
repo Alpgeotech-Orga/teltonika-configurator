@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Windows only for the first releases. Re-enable the other two to ship them too; users
-          # on a platform without a signed payload in the release get no automatic update.
-          # - { os: ubuntu-22.04, formats: "deb,appimage" }
+          # One signed update payload per platform: users on a platform without one get no
+          # automatic update. macos-latest builds for Apple silicon (arm64).
+          - { os: ubuntu-22.04, formats: "deb,appimage" }
           - { os: windows-latest, formats: "nsis,wix" }
-          # - { os: macos-latest, formats: "dmg" }
+          - { os: macos-latest, formats: "dmg" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
