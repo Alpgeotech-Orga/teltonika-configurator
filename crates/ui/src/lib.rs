@@ -317,6 +317,12 @@ impl TelcoApp {
             .frame(skin::sidebar_frame())
             .resizable(false)
             .show(ui, |ui| self.show_menu(ui));
+        // After the side menu, so the banner only spans the page and the menu keeps its full height.
+        if self.screen == Screen::Scan {
+            egui::Panel::top("scan-banner")
+                .frame(skin::banner_frame())
+                .show(ui, |ui| self.show_scan_banner(ui, &mut commands));
+        }
         egui::CentralPanel::default()
             .frame(skin::backdrop_frame(12.0))
             .show(ui, |ui| {
