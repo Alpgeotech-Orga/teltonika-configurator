@@ -12,6 +12,24 @@ use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 /// Counts offered as buttons next to the count field.
+/// The blue panel: usual home, office and router networks and two-block ranges. Always the same.
+const FIXED_TARGETS: [&str; 14] = [
+    "192.168.1.0/24",
+    "192.168.0.0/24",
+    "192.168.2.0/24",
+    "192.168.8.0/24",
+    "192.168.10.0/24",
+    "192.168.178.0/24",
+    "10.0.0.0/24",
+    "10.0.1.0/24",
+    "10.10.0.0/24",
+    "172.16.0.0/24",
+    "192.168.0.1-192.168.1.254",
+    "192.168.1.1-192.168.2.254",
+    "10.0.0.1-10.0.1.254",
+    "10.10.0.1-10.10.1.254",
+];
+
 const LIMIT_PRESETS: [usize; 3] = [64, 256, 512];
 
 pub(crate) struct ScanUi {
@@ -209,15 +227,13 @@ impl TelcoApp {
     }
 
     /// Own subnets, recently scanned ranges and subnets of known routers, without repeats.
-    /// What the blue panel offers: `(text shown, what goes into the field)`. Known and local networks
-    /// first, then for each of those a range over it and the next network, so two blocks are one click.
-    fn scan_suggestions(&self) -> Vec<(String, String)> {
+    /// Networks this PC is in or has scanned or knows routers in, newest first.
+    fn scan_suggestions(&self) -> Vec<String> {
         let known = self.state.routers.iter().filter_map(|r| {
             let o = r.host.parse::<Ipv4Addr>().ok()?.octets();
             Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
         });
         let mut nets: Vec<String> = Vec::new();
-        let is_net = |text: &String| text.contains('/');
         for cidr in self
             .state
             .cidr_history
@@ -226,56 +242,50 @@ impl TelcoApp {
             .chain(self.scan.local_subnets.iter().cloned())
             .chain(known)
         {
-            if is_net(&cidr) && !nets.contains(&cidr) {
+            if cidr.contains('/') && !nets.contains(&cidr) {
                 nets.push(cidr);
             }
         }
-        let mut all: Vec<(String, String)> = nets.iter().map(|n| (n.clone(), n.clone())).collect();
-        for net in &nets {
-            let Some((ip, prefix)) = net.split_once('/') else {
-                continue;
-            };
-            let (Ok(ip), Ok(24)) = (ip.parse::<Ipv4Addr>(), prefix.parse::<u8>()) else {
-                continue;
-            };
-            let o = ip.octets();
-            if o[2] < 255 {
-                let range = format!("{}.{}.{}.1-{}.{}.{}.254", o[0], o[1], o[2], o[0], o[1], o[2] + 1);
-                if !all.iter().any(|(shown, _)| *shown == range) {
-                    all.push((range.clone(), range));
-                }
-            }
-        }
-        all
+        nets
     }
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
-        let mut picked: Option<(String, String)> = None;
+        let mut picked: Option<(String, bool)> = None; // (target, from the fixed panel)
         skin::info_box(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Vorschläge:");
-                for (shown, target) in self.scan_suggestions() {
-                    if ui.skin_button(&shown).clicked() {
-                        picked = Some((shown, target));
+                for target in FIXED_TARGETS {
+                    if ui.skin_button(target).clicked() {
+                        picked = Some((target.to_owned(), true));
                     }
                 }
             });
         });
-        if let Some((shown, target)) = picked {
-            // Two blocks are 508 addresses: take the bigger size so the range is accepted.
+        let found_here = self.scan_suggestions();
+        if !found_here.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Dieser PC und zuletzt:");
+                for cidr in found_here {
+                    if ui.skin_button(&cidr).clicked() {
+                        picked = Some((cidr, false));
+                    }
+                }
+            });
+        }
+        if let Some((target, fixed)) = picked {
+            // A range over two networks is 508 addresses: take the bigger size so it is accepted.
             if parse_target(&target, self.scan.limit).is_err() && parse_target(&target, LIMIT_PRESETS[2]).is_ok() {
                 self.scan.limit = LIMIT_PRESETS[2];
                 commands.push(Command::SetScanLimit(self.scan.limit));
             }
             if parse_target(&target, self.scan.limit).is_ok() {
-                self.scan.target = target;
+                self.scan.target = target.clone();
             } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
                 self.scan.target = format!("{s}-{e}");
             }
-            // Only networks are remembered; the ranges are made from them again.
-            if shown.contains('/') {
-                commands.push(Command::AddCidrToHistory(shown));
+            // The fixed panel stays as it is; only the other row is remembered.
+            if !fixed && target.contains('/') {
+                commands.push(Command::AddCidrToHistory(target));
             }
         }
 
