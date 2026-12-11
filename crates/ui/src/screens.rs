@@ -626,12 +626,15 @@ impl TelcoApp {
                 ui.label("Lade…");
             }
         });
-        match &self.status {
-            Job::Failed(why) => error_label(ui, why),
-            Job::Done(status) => {
-                egui::ScrollArea::vertical().show(ui, |ui| show_status_tables(ui, status));
-            }
-            _ => {}
+        if let Job::Failed(why) = &self.status {
+            error_label(ui, why);
+        }
+        // The last result stays while a new one loads or when a refresh fails: nothing blanks out.
+        let active = self.state.active_host.as_deref();
+        if let Some((host, status)) = &self.status_shown
+            && Some(host.as_str()) == active
+        {
+            egui::ScrollArea::vertical().show(ui, |ui| show_status_tables(ui, status));
         }
     }
 

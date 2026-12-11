@@ -446,23 +446,27 @@ pub fn paste_icon(ui: &mut Ui, rect: egui::Rect) -> Response {
         (_, true) => SURFACE_HOT,
         _ => Color32::TRANSPARENT,
     };
-    let ink = if hot { BLUE } else { Color32::from_rgb(0x4A, 0x4A, 0x4A) };
+    let ink = if hot {
+        Color32::from_rgb(0x30, 0x30, 0x30)
+    } else {
+        Color32::from_rgb(0x55, 0x55, 0x55)
+    };
+    let accent = if hot { Color32::from_rgb(0x10, 0x6E, 0xBE) } else { BLUE };
     let painter = ui.painter();
     painter.rect_filled(rect, 3.0, fill);
     let c = rect.center();
-    // the board: an outline with rounded corners, a little lower than the middle
-    let board = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 1.5), egui::vec2(13.0, 15.0));
-    painter.rect_stroke(board, 2.0, Stroke::new(1.5, ink), StrokeKind::Inside);
-    // the clip on top: a filled tab that overlaps the board's edge
-    let clip = egui::Rect::from_center_size(egui::pos2(c.x, board.top()), egui::vec2(7.0, 4.0));
-    painter.rect_filled(clip, 1.5, ink);
-    // two lines of text on the board
-    for dy in [1.0, 4.5] {
+    // the board: a white sheet with a dark outline
+    let board = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 1.5), egui::vec2(14.0, 16.0));
+    painter.rect(board, 2.5, Color32::WHITE, Stroke::new(1.6, ink), StrokeKind::Inside);
+    // the clip: a blue tab across the top edge, with a small hole
+    let clip = egui::Rect::from_center_size(egui::pos2(c.x, board.top() + 0.5), egui::vec2(8.0, 4.5));
+    painter.rect_filled(clip, 1.8, accent);
+    painter.circle_filled(clip.center(), 1.0, Color32::WHITE);
+    // three lines of text on the sheet
+    for (i, half) in [(0, 3.5), (1, 3.5), (2, 2.0)] {
+        let y = board.top() + 7.0 + i as f32 * 3.0;
         painter.line_segment(
-            [
-                egui::pos2(c.x - 3.0, board.top() + 5.0 + dy),
-                egui::pos2(c.x + 3.0, board.top() + 5.0 + dy),
-            ],
+            [egui::pos2(c.x - 3.5, y), egui::pos2(c.x - 3.5 + half * 2.0, y)],
             Stroke::new(1.2, ink),
         );
     }

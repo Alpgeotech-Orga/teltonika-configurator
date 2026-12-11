@@ -86,6 +86,8 @@ pub struct TelcoApp {
     manual_user: String,
     scan: screens::ScanUi,
     status: Job<Status>,
+    /// The last status that arrived, with its router: it stays on screen while the next one loads.
+    status_shown: Option<(String, Status)>,
     /// When the status was last requested; drives the automatic refresh.
     status_requested: Option<Instant>,
     auto_refresh: bool,
@@ -121,6 +123,7 @@ impl TelcoApp {
             manual_user: "admin".into(),
             scan,
             status: Job::Idle,
+            status_shown: None,
             status_requested: None,
             auto_refresh: true,
             probe_after_frame: false,
@@ -262,7 +265,10 @@ impl TelcoApp {
                 }
                 Msg::Status { host, result } => {
                     self.status = match self.settle(&host, result, commands) {
-                        Ok(status) => Job::Done(status),
+                        Ok(status) => {
+                            self.status_shown = Some((host.clone(), status.clone()));
+                            Job::Done(status)
+                        }
                         Err(why) => Job::Failed(why),
                     };
                 }
