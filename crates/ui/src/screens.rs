@@ -143,7 +143,7 @@ fn data_table(
     // Cells stay on one line; the columns take the width of their content and keep a good distance.
     ui.scope(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.spacing_mut().item_spacing.x = 32.0;
+        ui.spacing_mut().item_spacing.x = 56.0;
         let mut table = egui_extras::TableBuilder::new(ui)
             .id_salt(id)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -153,7 +153,7 @@ fn data_table(
             .max_scroll_height(max_height)
             .auto_shrink([false, true]);
         for _ in titles {
-            table = table.column(egui_extras::Column::auto().at_least(92.0));
+            table = table.column(egui_extras::Column::auto().at_least(120.0));
         }
         table
             .header(26.0, |mut header| {

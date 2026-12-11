@@ -326,11 +326,16 @@ impl TelcoApp {
         egui::CentralPanel::default()
             .frame(skin::backdrop_frame(12.0))
             .show(ui, |ui| {
+                // The scan page has no box around the results: the table sits on the page itself.
+                if self.screen == Screen::Scan {
+                    self.show_scan(ui, &mut commands);
+                    return;
+                }
                 skin::card(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     match self.screen {
                         Screen::Routers => self.show_routers(ui, &mut commands),
-                        Screen::Scan => self.show_scan(ui, &mut commands),
+                        Screen::Scan => {}
                         Screen::Status => self.show_status(ui),
                         Screen::Wireguard => self.show_wireguard(ui),
                     }
