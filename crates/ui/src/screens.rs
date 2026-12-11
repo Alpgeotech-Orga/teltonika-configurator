@@ -330,12 +330,12 @@ impl TelcoApp {
                 .add(
                     egui::TextEdit::singleline(&mut self.scan.target)
                         .desired_width(260.0)
-                        // room for the info circle at the right end
+                        // the usual padding of the theme (the buttons'), more room at the right for the info circle
                         .margin(egui::Margin {
-                            left: 4,
+                            left: 12,
                             right: 30,
-                            top: 2,
-                            bottom: 2,
+                            top: 4,
+                            bottom: 4,
                         }),
                 )
                 .labelled_by(label.id);
