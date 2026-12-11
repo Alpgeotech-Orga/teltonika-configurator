@@ -369,10 +369,7 @@ impl TelcoApp {
         skin::brand(ui);
         skin::nav_title(ui, "Router-Verwaltung");
         let ctx = ui.ctx().clone();
-        for (screen, name) in [
-            (Screen::Routers, "Letzte Verbindungen"),
-            (Screen::Scan, "Router scannen"),
-        ] {
+        for (screen, name) in [(Screen::Routers, "Gemerkte Router"), (Screen::Scan, "Netzwerk scannen")] {
             if ui
                 .add(skin::button(name).selected(self.screen == screen).nav())
                 .clicked()
@@ -407,8 +404,8 @@ impl TelcoApp {
             });
             ui.menu_button("Gehe zu", |ui| {
                 for (screen, name) in [
-                    (Screen::Routers, "Letzte Verbindungen"),
-                    (Screen::Scan, "Router scannen"),
+                    (Screen::Routers, "Gemerkte Router"),
+                    (Screen::Scan, "Netzwerk scannen"),
                     (Screen::Status, "Status"),
                     (Screen::Wireguard, "WireGuard importieren"),
                 ] {
@@ -439,7 +436,7 @@ impl TelcoApp {
                 skin::GREEN,
             ),
             None => (
-                "Kein aktiver Router — unter 'Letzte Verbindungen' oder 'Router scannen' einen auswählen.".to_owned(),
+                "Kein aktiver Router — unter 'Gemerkte Router' oder 'Netzwerk scannen' einen auswählen.".to_owned(),
                 skin::AMBER,
             ),
         };

@@ -141,48 +141,52 @@ fn data_table(
     mut row_ui: impl FnMut(egui_extras::TableRow<'_, '_>, usize),
 ) {
     // Cells stay on one line; the columns take the width of their content and keep a good distance.
-    ui.scope(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        // Roomy columns while they fit; in a narrow window they move closer instead of being cut off.
-        let count = titles.len() as f32;
-        let roomy = count * 120.0 + (count - 1.0) * 56.0 + 24.0;
-        let (gap, min_width) = if ui.available_width() >= roomy {
-            (56.0, 120.0)
-        } else {
-            (18.0, 64.0)
-        };
-        ui.spacing_mut().item_spacing.x = gap;
-        let mut table = egui_extras::TableBuilder::new(ui)
-            .id_salt(id)
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .striped(true)
-            .vscroll(true)
-            .min_scrolled_height(0.0)
-            .max_scroll_height(max_height)
-            .auto_shrink([false, true]);
-        for index in 0..titles.len() {
-            // The last column takes the rest, so the table always reaches the right edge.
-            table = table.column(if index + 1 == titles.len() {
-                egui_extras::Column::remainder().at_least(min_width)
+    // If even the narrow layout does not fit, the table scrolls sideways instead of being cut off.
+    egui::ScrollArea::horizontal()
+        .id_salt((id, "sideways"))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            // Roomy columns while they fit; in a narrow window they move closer instead of being cut off.
+            let count = titles.len() as f32;
+            let roomy = count * 120.0 + (count - 1.0) * 56.0 + 24.0;
+            let (gap, min_width) = if ui.available_width() >= roomy {
+                (56.0, 120.0)
             } else {
-                egui_extras::Column::auto().at_least(min_width)
-            });
-        }
-        table
-            .header(26.0, |mut header| {
-                for title in titles {
-                    header.col(|ui| {
-                        ui.label(skin::column(title));
-                    });
-                }
-            })
-            .body(|body| {
-                body.rows(34.0, rows, |row| {
-                    let index = row.index();
-                    row_ui(row, index);
+                (18.0, 64.0)
+            };
+            ui.spacing_mut().item_spacing.x = gap;
+            let mut table = egui_extras::TableBuilder::new(ui)
+                .id_salt(id)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .striped(true)
+                .vscroll(true)
+                .min_scrolled_height(0.0)
+                .max_scroll_height(max_height)
+                .auto_shrink([false, true]);
+            for index in 0..titles.len() {
+                // The last column takes the rest, so the table always reaches the right edge.
+                table = table.column(if index + 1 == titles.len() {
+                    egui_extras::Column::remainder().at_least(min_width)
+                } else {
+                    egui_extras::Column::auto().at_least(min_width).clip(true)
                 });
-            });
-    });
+            }
+            table
+                .header(26.0, |mut header| {
+                    for title in titles {
+                        header.col(|ui| {
+                            ui.label(skin::column(title));
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(34.0, rows, |row| {
+                        let index = row.index();
+                        row_ui(row, index);
+                    });
+                });
+        });
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
@@ -203,7 +207,7 @@ fn value(block: &telco_core::wireguard::Block, key: &str) -> String {
 
 impl TelcoApp {
     pub(crate) fn show_routers(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
-        skin::heading(ui, "Letzte Verbindungen");
+        skin::heading(ui, "Gemerkte Router");
         hint(
             ui,
             "Router auswählen, der für alle Aktionen gilt. Passwörter werden nie gespeichert.",
@@ -212,20 +216,17 @@ impl TelcoApp {
         let mut routers: Vec<&RouterEntry> = self.state.routers.iter().collect();
         routers.sort_by(|a, b| b.last_connected.cmp(&a.last_connected));
         if routers.is_empty() {
-            ui.label("Noch kein Router. Unter 'Router scannen' suchen oder unten von Hand hinzufügen.");
+            ui.label("Noch kein Router. Unter 'Netzwerk scannen' suchen oder unten von Hand hinzufügen.");
         }
         data_table(
             ui,
             "routers",
             (ui.available_height() - 190.0).max(110.0),
-            &["Zeitpunkt", "IP", "User", "Gerät", "MAC", "", ""],
+            &["IP", "User", "Gerät", "MAC", ""],
             routers.len(),
             |mut row, index| {
                 let r = &routers[index];
                 let active = self.state.active_host.as_deref() == Some(r.host.as_str());
-                row.col(|ui| {
-                    ui.label(r.last_connected.as_deref().unwrap_or("nie verbunden"));
-                });
                 row.col(|ui| {
                     ui.label(&r.host);
                 });
@@ -239,6 +240,7 @@ impl TelcoApp {
                     ui.label(r.mac.as_deref().unwrap_or("?"));
                 });
                 row.col(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     // The active router cannot be activated again.
                     if ui
                         .add_enabled(
@@ -249,8 +251,6 @@ impl TelcoApp {
                     {
                         commands.push(Command::SelectRouter(r.host.clone()));
                     }
-                });
-                row.col(|ui| {
                     if ui.skin_button("Entfernen").clicked() {
                         commands.push(Command::RemoveRouter(r.host.clone()));
                     }
@@ -260,11 +260,13 @@ impl TelcoApp {
 
         ui.add_space(8.0);
         skin::section(ui, "Von Hand hinzufügen", |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let label = ui.label("IP / Host");
-                ui.text_edit_singleline(&mut self.manual_host).labelled_by(label.id);
+                ui.add(egui::TextEdit::singleline(&mut self.manual_host).desired_width(180.0))
+                    .labelled_by(label.id);
                 let label = ui.label("Benutzer");
-                ui.text_edit_singleline(&mut self.manual_user).labelled_by(label.id);
+                ui.add(egui::TextEdit::singleline(&mut self.manual_user).desired_width(140.0))
+                    .labelled_by(label.id);
                 let host = self.manual_host.trim().to_owned();
                 if ui
                     .add_enabled(!host.is_empty(), skin::button("Hinzufügen").primary())

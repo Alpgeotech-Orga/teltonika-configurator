@@ -12,12 +12,7 @@ fn harness() -> Harness<'static, TelcoApp> {
 #[test]
 fn every_menu_entry_is_reachable_by_its_visible_label() {
     let h = harness();
-    for label in [
-        "Letzte Verbindungen",
-        "Router scannen",
-        "Status",
-        "WireGuard importieren",
-    ] {
+    for label in ["Gemerkte Router", "Netzwerk scannen", "Status", "WireGuard importieren"] {
         // The first screen shows its heading too, so a label may appear more than once.
         assert!(h.get_all_by_label(label).next().is_some(), "missing {label}");
     }
@@ -50,7 +45,7 @@ fn the_scan_screen_offers_known_router_subnets() {
     h.state_mut()
         .state
         .apply(Command::UpsertRouter(RouterEntry::new("192.168.50.1", "admin", None)));
-    h.get_by_label("Router scannen").click();
+    h.get_by_label("Netzwerk scannen").click();
     h.run();
     h.get_by_label("192.168.50.0/24");
     h.get_by_label("Scannen");
@@ -78,7 +73,7 @@ fn the_scan_screen_offers_the_recent_searches_as_buttons() {
         found: 4,
         at: "2026-12-11 10:00:00".into(),
     }));
-    h.get_by_label("Router scannen").click();
+    h.get_by_label("Netzwerk scannen").click();
     h.run();
     h.get_by_label("Zuletzt gesucht:");
     h.get_by_label("10.111.4.0/24").click();
