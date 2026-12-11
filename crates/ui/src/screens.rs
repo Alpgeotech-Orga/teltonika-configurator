@@ -296,7 +296,7 @@ impl TelcoApp {
         nets
     }
 
-    /// The search bar: it sits at the top of the whole window, above the menu and the screen.
+    /// The search bar: a band across the page, under its title.
     pub(crate) fn show_scan_banner(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         let ctx = ui.ctx().clone();
         let mut picked: Option<String> = None;
@@ -433,6 +433,11 @@ impl TelcoApp {
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
+        skin::banner_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            self.show_scan_banner(ui, commands);
+        });
+        ui.add_space(6.0);
 
         if self.scan.running {
             ui.horizontal(|ui| {

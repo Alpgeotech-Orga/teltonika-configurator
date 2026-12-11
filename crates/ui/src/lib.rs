@@ -310,11 +310,6 @@ impl TelcoApp {
         egui::Panel::top("menubar")
             .frame(skin::menubar_frame())
             .show(ui, |ui| self.show_menubar(ui));
-        if self.screen == Screen::Scan {
-            egui::Panel::top("scan-banner")
-                .frame(skin::banner_frame())
-                .show(ui, |ui| self.show_scan_banner(ui, &mut commands));
-        }
         egui::Panel::bottom("active-router")
             .frame(skin::statusbar_frame())
             .show(ui, |ui| self.show_active_router(ui));
