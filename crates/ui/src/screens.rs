@@ -140,6 +140,44 @@ fn scroll_list(ui: &mut egui::Ui, id: &str, max_height: f32, add_contents: impl 
         .show(ui, add_contents);
 }
 
+/// A table whose title row stays put while the rows below it scroll. `row_ui` fills the cells of row
+/// `index`, one `row.col(..)` per title.
+fn data_table(
+    ui: &mut egui::Ui,
+    id: &str,
+    max_height: f32,
+    titles: &[&str],
+    rows: usize,
+    mut row_ui: impl FnMut(egui_extras::TableRow<'_, '_>, usize),
+) {
+    // Cells stay on one line; the columns take the width of their content.
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    let mut table = egui_extras::TableBuilder::new(ui)
+        .id_salt(id)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .striped(true)
+        .vscroll(true)
+        .max_scroll_height(max_height)
+        .auto_shrink([false, true]);
+    for _ in titles {
+        table = table.column(egui_extras::Column::auto().at_least(92.0));
+    }
+    table
+        .header(26.0, |mut header| {
+            for title in titles {
+                header.col(|ui| {
+                    ui.label(skin::column(title));
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(34.0, rows, |row| {
+                let index = row.index();
+                row_ui(row, index);
+            });
+        });
+}
+
 fn hint(ui: &mut egui::Ui, text: &str) {
     skin::info(ui, text);
 }
@@ -169,36 +207,45 @@ impl TelcoApp {
         if routers.is_empty() {
             ui.label("Noch kein Router. Unter 'Router scannen' suchen oder unten von Hand hinzufügen.");
         }
-        scroll_list(ui, "routers", (ui.available_height() - 190.0).max(110.0), |ui| {
-            egui::Grid::new("routers")
-                .striped(true)
-                .num_columns(7)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    for title in ["Zeitpunkt", "IP", "User", "Gerät", "MAC", "", ""] {
-                        ui.label(skin::column(title));
-                    }
-                    ui.end_row();
-                    for r in routers {
-                        let active = self.state.active_host.as_deref() == Some(r.host.as_str());
-                        ui.label(r.last_connected.as_deref().unwrap_or("nie verbunden"));
-                        ui.label(&r.host);
-                        ui.label(&r.username);
-                        ui.label(r.device_name.as_deref().unwrap_or("?"));
-                        ui.label(r.mac.as_deref().unwrap_or("?"));
-                        if ui
-                            .add(skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active))
-                            .clicked()
-                        {
-                            commands.push(Command::SelectRouter(r.host.clone()));
-                        }
-                        if ui.skin_button("Entfernen").clicked() {
-                            commands.push(Command::RemoveRouter(r.host.clone()));
-                        }
-                        ui.end_row();
+        data_table(
+            ui,
+            "routers",
+            (ui.available_height() - 190.0).max(110.0),
+            &["Zeitpunkt", "IP", "User", "Gerät", "MAC", "", ""],
+            routers.len(),
+            |mut row, index| {
+                let r = &routers[index];
+                let active = self.state.active_host.as_deref() == Some(r.host.as_str());
+                row.col(|ui| {
+                    ui.label(r.last_connected.as_deref().unwrap_or("nie verbunden"));
+                });
+                row.col(|ui| {
+                    ui.label(&r.host);
+                });
+                row.col(|ui| {
+                    ui.label(&r.username);
+                });
+                row.col(|ui| {
+                    ui.label(r.device_name.as_deref().unwrap_or("?"));
+                });
+                row.col(|ui| {
+                    ui.label(r.mac.as_deref().unwrap_or("?"));
+                });
+                row.col(|ui| {
+                    if ui
+                        .add(skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active))
+                        .clicked()
+                    {
+                        commands.push(Command::SelectRouter(r.host.clone()));
                     }
                 });
-        });
+                row.col(|ui| {
+                    if ui.skin_button("Entfernen").clicked() {
+                        commands.push(Command::RemoveRouter(r.host.clone()));
+                    }
+                });
+            },
+        );
 
         ui.add_space(8.0);
         skin::section(ui, "Von Hand hinzufügen", |ui| {
@@ -261,22 +308,24 @@ impl TelcoApp {
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
         // The examples give way first when the window is low; the lists below need the room.
-        let examples_height = (ui.available_height() - 470.0).clamp(60.0, 210.0);
-        skin::info_box(ui, |ui| {
-            ui.label("Beispiele für das Feld „Netzwerk“:");
-            scroll_list(ui, "scan-examples-box", examples_height, |ui| {
-                egui::Grid::new("scan-examples")
-                    .num_columns(2)
-                    .spacing([16.0, 2.0])
-                    .show(ui, |ui| {
-                        for (example, meaning) in EXAMPLES {
-                            ui.label(RichText::new(example).monospace().strong());
-                            ui.label(meaning);
-                            ui.end_row();
-                        }
-                    });
+        let examples_height = (ui.available_height() - 470.0).min(210.0);
+        if examples_height >= 50.0 {
+            skin::info_box(ui, |ui| {
+                ui.label("Beispiele für das Feld „Netzwerk“:");
+                scroll_list(ui, "scan-examples-box", examples_height, |ui| {
+                    egui::Grid::new("scan-examples")
+                        .num_columns(2)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for (example, meaning) in EXAMPLES {
+                                ui.label(RichText::new(example).monospace().strong());
+                                ui.label(meaning);
+                                ui.end_row();
+                            }
+                        });
+                });
             });
-        });
+        }
         let mut picked: Option<String> = None;
         for (title, nets) in [
             ("Netzwerkschnittstellen:", self.scan_suggestions()),
@@ -399,26 +448,31 @@ impl TelcoApp {
                 ui.weak("Noch keine Suche.");
                 return;
             }
-            scroll_list(ui, "scan-history", (ui.available_height() - 24.0).max(70.0), |ui| {
-                egui::Grid::new("scan-history")
-                    .striped(true)
-                    .num_columns(4)
-                    .show(ui, |ui| {
-                        for title in ["Netzwerk", "Anzahl", "Router", ""] {
-                            ui.label(skin::column(title));
-                        }
-                        ui.end_row();
-                        for record in &self.state.scan_history {
-                            ui.label(&record.target);
-                            ui.label(record.count.to_string());
-                            ui.label(record.found.to_string());
-                            if ui.add_enabled(!self.scan.running, skin::button("Erneut")).clicked() {
-                                again = Some(record.clone());
-                            }
-                            ui.end_row();
+            let history = self.state.scan_history.clone();
+            data_table(
+                ui,
+                "scan-history",
+                (ui.available_height() - 24.0).max(70.0),
+                &["Netzwerk", "Anzahl", "Router", ""],
+                history.len(),
+                |mut row, index| {
+                    let record = &history[index];
+                    row.col(|ui| {
+                        ui.label(&record.target);
+                    });
+                    row.col(|ui| {
+                        ui.label(record.count.to_string());
+                    });
+                    row.col(|ui| {
+                        ui.label(record.found.to_string());
+                    });
+                    row.col(|ui| {
+                        if ui.add_enabled(!self.scan.running, skin::button("Erneut")).clicked() {
+                            again = Some(record.clone());
                         }
                     });
-            });
+                },
+            );
         });
         if let Some(record) = again {
             self.scan.target = record.target;
@@ -475,47 +529,45 @@ impl TelcoApp {
             .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                scroll_list(
+                data_table(
                     ui,
                     "scan-results",
                     (ui.available_height() * 0.55 - 50.0).max(80.0),
-                    |ui| {
-                        egui::Grid::new("scan-results")
-                            .striped(true)
-                            .num_columns(5)
-                            .spacing([18.0, 6.0])
-                            .show(ui, |ui| {
-                                for title in ["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""] {
-                                    ui.label(skin::column(title));
+                    &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
+                    found.len(),
+                    |mut row, index| {
+                        let (ip, mac) = &found[index];
+                        let known = self.state.router(&ip.to_string());
+                        row.col(|ui| {
+                            skin::square(ui, skin::GREEN);
+                            ui.label("Online");
+                        });
+                        row.col(|ui| {
+                            ui.label(ip.to_string());
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                known
+                                    .and_then(|r| r.device_name.clone())
+                                    .unwrap_or_else(|| "Teltonika-Router".to_owned()),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
+                        });
+                        let known = known.is_some();
+                        row.col(|ui| {
+                            if ui
+                                .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
+                                .clicked()
+                            {
+                                if known {
+                                    commands.push(Command::SelectRouter(ip.to_string()));
+                                } else {
+                                    self.scan.adding = Some((*ip, mac.clone(), "admin".into()));
                                 }
-                                ui.end_row();
-                                for (ip, mac) in found {
-                                    let known = self.state.router(&ip.to_string());
-                                    ui.horizontal(|ui| {
-                                        skin::square(ui, skin::GREEN);
-                                        ui.label("Online");
-                                    });
-                                    ui.label(ip.to_string());
-                                    ui.label(
-                                        known
-                                            .and_then(|r| r.device_name.clone())
-                                            .unwrap_or_else(|| "Teltonika-Router".to_owned()),
-                                    );
-                                    ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
-                                    let known = known.is_some();
-                                    if ui
-                                        .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
-                                        .clicked()
-                                    {
-                                        if known {
-                                            commands.push(Command::SelectRouter(ip.to_string()));
-                                        } else {
-                                            self.scan.adding = Some((ip, mac.clone(), "admin".into()));
-                                        }
-                                    }
-                                    ui.end_row();
-                                }
-                            });
+                            }
+                        });
                     },
                 );
             });

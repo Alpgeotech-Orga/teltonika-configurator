@@ -32,6 +32,7 @@ tempfile = "3"
 
 # ui
 egui = "0.37"
+egui_extras = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 
