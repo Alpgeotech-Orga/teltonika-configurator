@@ -140,33 +140,36 @@ fn data_table(
     rows: usize,
     mut row_ui: impl FnMut(egui_extras::TableRow<'_, '_>, usize),
 ) {
-    // Cells stay on one line; the columns take the width of their content.
-    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-    let mut table = egui_extras::TableBuilder::new(ui)
-        .id_salt(id)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .striped(true)
-        .vscroll(true)
-        .min_scrolled_height(0.0)
-        .max_scroll_height(max_height)
-        .auto_shrink([false, true]);
-    for _ in titles {
-        table = table.column(egui_extras::Column::auto().at_least(92.0));
-    }
-    table
-        .header(26.0, |mut header| {
-            for title in titles {
-                header.col(|ui| {
-                    ui.label(skin::column(title));
+    // Cells stay on one line; the columns take the width of their content and keep a good distance.
+    ui.scope(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.spacing_mut().item_spacing.x = 32.0;
+        let mut table = egui_extras::TableBuilder::new(ui)
+            .id_salt(id)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .striped(true)
+            .vscroll(true)
+            .min_scrolled_height(0.0)
+            .max_scroll_height(max_height)
+            .auto_shrink([false, true]);
+        for _ in titles {
+            table = table.column(egui_extras::Column::auto().at_least(92.0));
+        }
+        table
+            .header(26.0, |mut header| {
+                for title in titles {
+                    header.col(|ui| {
+                        ui.label(skin::column(title));
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(34.0, rows, |row| {
+                    let index = row.index();
+                    row_ui(row, index);
                 });
-            }
-        })
-        .body(|body| {
-            body.rows(34.0, rows, |row| {
-                let index = row.index();
-                row_ui(row, index);
             });
-        });
+    });
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
@@ -496,55 +499,49 @@ impl TelcoApp {
             ui.label("Keine Teltonika-Router gefunden.");
             return;
         }
-        egui::Frame::new()
-            .fill(egui::Color32::WHITE)
-            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0xA0, 0xA0, 0xA0)))
-            .inner_margin(egui::Margin::same(4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                data_table(
-                    ui,
-                    "scan-results",
-                    // the rows take what is left below the counters (minus the title row and margins)
-                    results_room,
-                    &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
-                    found.len(),
-                    |mut row, index| {
-                        let (ip, mac) = &found[index];
-                        let known = self.state.router(&ip.to_string());
-                        row.col(|ui| {
-                            skin::square(ui, skin::GREEN);
-                            ui.label("Online");
-                        });
-                        row.col(|ui| {
-                            ui.label(ip.to_string());
-                        });
-                        row.col(|ui| {
-                            ui.label(
-                                known
-                                    .and_then(|r| r.device_name.clone())
-                                    .unwrap_or_else(|| "Teltonika-Router".to_owned()),
-                            );
-                        });
-                        row.col(|ui| {
-                            ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
-                        });
-                        let known = known.is_some();
-                        row.col(|ui| {
-                            if ui
-                                .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
-                                .clicked()
-                            {
-                                if known {
-                                    commands.push(Command::SelectRouter(ip.to_string()));
-                                } else {
-                                    self.scan.adding = Some((*ip, mac.clone(), "admin".into()));
-                                }
-                            }
-                        });
-                    },
-                );
-            });
+        data_table(
+            ui,
+            "scan-results",
+            // the rows take what is left below the counters (minus the title row and margins)
+            results_room,
+            &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
+            found.len(),
+            |mut row, index| {
+                let (ip, mac) = &found[index];
+                let known = self.state.router(&ip.to_string());
+                row.col(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    skin::square(ui, skin::GREEN);
+                    ui.label("Online");
+                });
+                row.col(|ui| {
+                    ui.label(ip.to_string());
+                });
+                row.col(|ui| {
+                    ui.label(
+                        known
+                            .and_then(|r| r.device_name.clone())
+                            .unwrap_or_else(|| "Teltonika-Router".to_owned()),
+                    );
+                });
+                row.col(|ui| {
+                    ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
+                });
+                let known = known.is_some();
+                row.col(|ui| {
+                    if ui
+                        .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
+                        .clicked()
+                    {
+                        if known {
+                            commands.push(Command::SelectRouter(ip.to_string()));
+                        } else {
+                            self.scan.adding = Some((*ip, mac.clone(), "admin".into()));
+                        }
+                    }
+                });
+            },
+        );
     }
 
     fn show_adding(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
