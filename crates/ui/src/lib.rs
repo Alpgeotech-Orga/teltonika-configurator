@@ -322,12 +322,16 @@ impl TelcoApp {
             .show(ui, |ui| {
                 skin::card(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    match self.screen {
-                        Screen::Routers => self.show_routers(ui, &mut commands),
-                        Screen::Scan => self.show_scan(ui, &mut commands),
-                        Screen::Status => self.show_status(ui),
-                        Screen::Wireguard => self.show_wireguard(ui),
-                    }
+                    // Whatever does not fit the window can be scrolled to.
+                    egui::ScrollArea::vertical()
+                        .id_salt("screen")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match self.screen {
+                            Screen::Routers => self.show_routers(ui, &mut commands),
+                            Screen::Scan => self.show_scan(ui, &mut commands),
+                            Screen::Status => self.show_status(ui),
+                            Screen::Wireguard => self.show_wireguard(ui),
+                        });
                 });
             });
         self.show_password_prompt(ui.ctx());
