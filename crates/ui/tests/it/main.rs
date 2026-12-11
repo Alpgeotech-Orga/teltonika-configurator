@@ -70,7 +70,7 @@ fn the_status_screen_offers_a_refresh_by_button_f5_and_a_timer() {
 }
 
 #[test]
-fn the_scan_screen_lists_the_recent_searches() {
+fn the_scan_screen_offers_the_recent_searches_as_buttons() {
     let mut h = harness();
     h.state_mut().state.apply(Command::RecordScan(telco_core::ScanRecord {
         target: "10.111.4.0/24".into(),
@@ -80,7 +80,7 @@ fn the_scan_screen_lists_the_recent_searches() {
     }));
     h.get_by_label("Router scannen").click();
     h.run();
-    h.get_by_label("Letzte Suchen");
-    h.get_by_label("10.111.4.0/24");
-    h.get_by_label("Erneut");
+    h.get_by_label("Zuletzt gesucht:");
+    h.get_by_label("10.111.4.0/24").click();
+    h.run();
 }

@@ -411,6 +411,25 @@ impl TelcoApp {
                 Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
                 Err(_) => {}
             }
+            // The last searches, one button each (the same search only once); a click fills the fields.
+            let mut recent: Vec<(String, usize)> = Vec::new();
+            for record in &self.state.scan_history {
+                if !recent.iter().any(|(target, _)| *target == record.target) {
+                    recent.push((record.target.clone(), record.count));
+                }
+            }
+            if !recent.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Zuletzt gesucht:");
+                    for (target, count) in &recent {
+                        if ui.skin_button(target).clicked() {
+                            self.scan.target = target.clone();
+                            self.scan.limit = *count;
+                            commands.push(Command::SetScanLimit(*count));
+                        }
+                    }
+                });
+            }
         });
 
         if self.scan.running {
@@ -433,51 +452,6 @@ impl TelcoApp {
         }
         self.show_scan_results(ui, commands);
         self.show_adding(ui, commands);
-        ui.add_space(8.0);
-        self.show_scan_history(ui, commands, &ctx);
-    }
-
-    /// The last five searches; a click on "Erneut" fills the fields and scans again.
-    fn show_scan_history(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>, ctx: &egui::Context) {
-        let mut again: Option<telco_core::ScanRecord> = None;
-        skin::section(ui, "Letzte Suchen", |ui| {
-            if self.state.scan_history.is_empty() {
-                ui.weak("Noch keine Suche.");
-                return;
-            }
-            let history = self.state.scan_history.clone();
-            data_table(
-                ui,
-                "scan-history",
-                // below the rows: the title row, the section margin and the card margin
-                (ui.available_height() - 60.0).max(60.0),
-                &["Netzwerk", "Limit", "Router", ""],
-                history.len(),
-                |mut row, index| {
-                    let record = &history[index];
-                    row.col(|ui| {
-                        ui.label(&record.target);
-                    });
-                    row.col(|ui| {
-                        ui.label(record.count.to_string());
-                    });
-                    row.col(|ui| {
-                        ui.label(record.found.to_string());
-                    });
-                    row.col(|ui| {
-                        if ui.add_enabled(!self.scan.running, skin::button("Erneut")).clicked() {
-                            again = Some(record.clone());
-                        }
-                    });
-                },
-            );
-        });
-        if let Some(record) = again {
-            self.scan.target = record.target;
-            self.scan.limit = record.count;
-            commands.push(Command::SetScanLimit(record.count));
-            self.start_scan(ctx, commands);
-        }
     }
 
     fn start_scan(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
@@ -502,7 +476,7 @@ impl TelcoApp {
 
     fn show_scan_results(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         let Some(found) = self.scan.results.clone() else { return };
-        let results_room = ((ui.available_height() - 194.0) * 0.5).max(60.0);
+        let results_room = (ui.available_height() - 80.0).max(80.0);
         if self.scan.cancelled {
             ui.weak("Scan abgebrochen – angezeigt wird, was bis dahin gefunden wurde.");
         }
@@ -531,7 +505,7 @@ impl TelcoApp {
                 data_table(
                     ui,
                     "scan-results",
-                    // the rows share what is left with the recent searches below (~190 px of titles and margins)
+                    // the rows take what is left below the counters (minus the title row and margins)
                     results_room,
                     &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
                     found.len(),
