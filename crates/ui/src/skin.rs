@@ -36,6 +36,9 @@ pub fn apply(ctx: &egui::Context) {
         style.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
         style.text_styles.insert(TextStyle::Monospace, FontId::monospace(13.5));
         style.text_styles.insert(TextStyle::Heading, FontId::proportional(18.0));
+        // Tooltips show at once, also while the pointer still moves.
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
         style.spacing.item_spacing = vec2(8.0, 6.0);
         style.spacing.button_padding = vec2(12.0, 4.0);
         style.spacing.interact_size.y = 28.0;

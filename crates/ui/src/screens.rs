@@ -340,7 +340,6 @@ impl TelcoApp {
                 )
                 .labelled_by(label.id);
             skin::info_dot(ui, field.rect).on_hover_ui(|ui| {
-                ui.label("Was hier eingegeben werden kann:");
                 egui::Grid::new("scan-examples")
                     .num_columns(2)
                     .spacing([16.0, 2.0])
