@@ -12,7 +12,7 @@ use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
 /// Counts offered as buttons next to the count field.
-const LIMIT_PRESETS: [usize; 3] = [64, 265, 516];
+const LIMIT_PRESETS: [usize; 3] = [64, 256, 512];
 
 pub(crate) struct ScanUi {
     /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
