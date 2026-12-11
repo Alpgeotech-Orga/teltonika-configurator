@@ -157,6 +157,7 @@ fn data_table(
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .striped(true)
         .vscroll(true)
+        .min_scrolled_height(0.0)
         .max_scroll_height(max_height)
         .auto_shrink([false, true]);
     for _ in titles {
@@ -452,7 +453,8 @@ impl TelcoApp {
             data_table(
                 ui,
                 "scan-history",
-                (ui.available_height() - 24.0).max(70.0),
+                // below the rows: the title row, the section margin and the card margin
+                (ui.available_height() - 60.0).max(60.0),
                 &["Netzwerk", "Anzahl", "Router", ""],
                 history.len(),
                 |mut row, index| {
@@ -504,6 +506,7 @@ impl TelcoApp {
 
     fn show_scan_results(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         let Some(found) = self.scan.results.clone() else { return };
+        let results_room = ((ui.available_height() - 194.0) * 0.5).max(60.0);
         if self.scan.cancelled {
             ui.weak("Scan abgebrochen – angezeigt wird, was bis dahin gefunden wurde.");
         }
@@ -532,7 +535,8 @@ impl TelcoApp {
                 data_table(
                     ui,
                     "scan-results",
-                    (ui.available_height() * 0.55 - 50.0).max(80.0),
+                    // the rows share what is left with the recent searches below (~190 px of titles and margins)
+                    results_room,
                     &["Status", "IP-Adresse", "Gerät", "MAC-Adresse", ""],
                     found.len(),
                     |mut row, index| {
