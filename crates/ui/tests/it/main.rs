@@ -68,3 +68,19 @@ fn the_status_screen_offers_a_refresh_by_button_f5_and_a_timer() {
     h.get_by_label_contains("Aktualisieren (F5)");
     h.get_by_label_contains("Automatisch alle 10 s");
 }
+
+#[test]
+fn the_scan_screen_lists_the_recent_searches() {
+    let mut h = harness();
+    h.state_mut().state.apply(Command::RecordScan(telco_core::ScanRecord {
+        target: "10.111.4.0/24".into(),
+        count: 256,
+        found: 4,
+        at: "2026-12-11 10:00:00".into(),
+    }));
+    h.get_by_label("Router scannen").click();
+    h.run();
+    h.get_by_label("LETZTE SUCHEN");
+    h.get_by_label("10.111.4.0/24");
+    h.get_by_label("Erneut");
+}

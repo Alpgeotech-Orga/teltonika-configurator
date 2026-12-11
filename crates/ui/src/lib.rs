@@ -231,6 +231,14 @@ impl TelcoApp {
                     self.scan.local_subnets = list;
                 }
                 Msg::Scan(result) => {
+                    if let (Ok((found, _)), Some((target, count))) = (&result, self.scan.last_run.take()) {
+                        commands.push(Command::RecordScan(telco_core::ScanRecord {
+                            target,
+                            count,
+                            found: found.len(),
+                            at: jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                        }));
+                    }
                     // Remember the /24 of every router found, so the next scan offers it as a suggestion.
                     if let Ok((found, _)) = &result {
                         for (ip, _) in found {

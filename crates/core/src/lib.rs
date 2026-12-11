@@ -9,6 +9,19 @@ pub mod wireguard;
 
 use serde::{Deserialize, Serialize};
 
+/// One finished scan, for the list of recent searches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanRecord {
+    /// What was typed: a network, a range or a start address.
+    pub target: String,
+    /// How many addresses the scan was allowed to cover.
+    pub count: usize,
+    /// How many routers it found.
+    pub found: usize,
+    pub at: String,
+}
+
 /// A known router. The password is never part of it: it is asked for and kept in RAM only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +88,8 @@ pub enum Command {
         at: String,
     },
     AddCidrToHistory(String),
+    /// Remembers a finished scan (newest first, [`MAX_SCAN_HISTORY`] kept, the same search only once).
+    RecordScan(ScanRecord),
     SetScanRange {
         start: String,
         end: String,
@@ -84,6 +99,7 @@ pub enum Command {
 }
 
 pub const MAX_CIDR_HISTORY: usize = 5;
+pub const MAX_SCAN_HISTORY: usize = 5;
 
 /// The persisted application state.
 ///
@@ -99,6 +115,8 @@ pub struct State {
     /// Most recently scanned CIDR ranges, newest first.
     pub cidr_history: Vec<String>,
     pub scan_range: Option<(String, String)>,
+    /// The last scans, newest first.
+    pub scan_history: Vec<ScanRecord>,
     /// 0 (a file from before the setting existed) means [`scan::DEFAULT_SCAN_LIMIT`].
     pub scan_limit: usize,
 }
@@ -166,6 +184,12 @@ impl State {
                 self.cidr_history.retain(|c| *c != cidr);
                 self.cidr_history.insert(0, cidr);
                 self.cidr_history.truncate(MAX_CIDR_HISTORY);
+            }
+            Command::RecordScan(record) => {
+                self.scan_history
+                    .retain(|r| !(r.target == record.target && r.count == record.count));
+                self.scan_history.insert(0, record);
+                self.scan_history.truncate(MAX_SCAN_HISTORY);
             }
             Command::SetScanRange { start, end } => self.scan_range = Some((start, end)),
             Command::SetScanLimit(limit) => self.scan_limit = limit.clamp(1, scan::MAX_SCAN_LIMIT),
@@ -251,6 +275,29 @@ mod tests {
         assert_eq!(s.cidr_history.len(), MAX_CIDR_HISTORY);
         assert_eq!(s.cidr_history[0], "10.0.5.0/24");
         assert_eq!(s.cidr_history.iter().filter(|c| *c == "10.0.5.0/24").count(), 1);
+    }
+
+    #[test]
+    fn the_scan_history_keeps_five_newest_first_and_each_search_once() {
+        let record = |target: &str, count: usize, found: usize| ScanRecord {
+            target: target.into(),
+            count,
+            found,
+            at: "t".into(),
+        };
+        let mut s = State::new();
+        for i in 0..7 {
+            s.apply(Command::RecordScan(record(&format!("10.0.{i}.0/24"), 256, i)));
+        }
+        assert_eq!(s.scan_history.len(), MAX_SCAN_HISTORY);
+        assert_eq!(s.scan_history[0].target, "10.0.6.0/24");
+        // The same search again moves up with its new result; another size is another search.
+        s.apply(Command::RecordScan(record("10.0.4.0/24", 256, 9)));
+        s.apply(Command::RecordScan(record("10.0.4.0/24", 512, 1)));
+        assert_eq!(s.scan_history[0].count, 512);
+        assert_eq!(s.scan_history[1].found, 9);
+        assert_eq!(s.scan_history.iter().filter(|r| r.target == "10.0.4.0/24").count(), 2);
+        assert_eq!(State::from_json(&s.to_json()), s);
     }
 
     #[test]

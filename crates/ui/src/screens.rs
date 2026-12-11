@@ -19,6 +19,8 @@ pub(crate) struct ScanUi {
     pub target: String,
     /// How many addresses a scan may cover.
     pub limit: usize,
+    /// What the running scan was started with, for the list of recent searches.
+    pub last_run: Option<(String, usize)>,
     /// Set to stop the scan that is running; `Some` while one runs.
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The last scan was stopped by the user.
@@ -47,6 +49,7 @@ impl ScanUi {
                 .filter(|limit| LIMIT_PRESETS.contains(limit))
                 .unwrap_or(telco_core::scan::DEFAULT_SCAN_LIMIT),
             cancel: None,
+            last_run: None,
             cancelled: false,
             running: false,
             results: None,
@@ -231,6 +234,22 @@ impl TelcoApp {
             "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Eingabe: ein Netz (10.0.0.0/24), ein Bereich (10.0.0.1-50 oder 10.0.0.1-10.0.1.20) oder eine Start-IP: dann werden so viele Adressen ab dort aufwärts abgefragt, wie bei \"Anzahl\" steht (1 = nur diese).",
         );
 
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Vorschläge:");
+            for cidr in self.scan_suggestions() {
+                if ui.skin_button(&cidr).clicked() {
+                    self.scan.target = if parse_target(&cidr, self.scan.limit).is_ok() {
+                        cidr.clone()
+                    } else if let Ok((s, e)) = suggested_range(&cidr, self.scan.limit) {
+                        format!("{s}-{e}")
+                    } else {
+                        continue;
+                    };
+                    commands.push(Command::AddCidrToHistory(cidr));
+                }
+            }
+        });
+
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let label = ui.label("Netzwerk");
@@ -295,21 +314,6 @@ impl TelcoApp {
             Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
             Err(_) => {}
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Vorschläge:");
-            for cidr in self.scan_suggestions() {
-                if ui.skin_button(&cidr).clicked() {
-                    self.scan.target = if parse_target(&cidr, self.scan.limit).is_ok() {
-                        cidr.clone()
-                    } else if let Ok((s, e)) = suggested_range(&cidr, self.scan.limit) {
-                        format!("{s}-{e}")
-                    } else {
-                        continue;
-                    };
-                    commands.push(Command::AddCidrToHistory(cidr));
-                }
-            }
-        });
 
         if self.scan.running {
             ui.horizontal(|ui| {
@@ -331,11 +335,50 @@ impl TelcoApp {
         }
         self.show_scan_results(ui, commands);
         self.show_adding(ui, commands);
+        ui.add_space(8.0);
+        self.show_scan_history(ui, commands, &ctx);
+    }
+
+    /// The last five searches; a click on "Erneut" fills the fields and scans again.
+    fn show_scan_history(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>, ctx: &egui::Context) {
+        let mut again: Option<telco_core::ScanRecord> = None;
+        skin::section(ui, "Letzte Suchen", |ui| {
+            if self.state.scan_history.is_empty() {
+                ui.weak("Noch keine Suche.");
+                return;
+            }
+            egui::Grid::new("scan-history")
+                .striped(true)
+                .num_columns(5)
+                .show(ui, |ui| {
+                    for title in ["Zeitpunkt", "Netzwerk", "Anzahl", "Router", ""] {
+                        ui.label(skin::column(title));
+                    }
+                    ui.end_row();
+                    for record in &self.state.scan_history {
+                        ui.label(&record.at);
+                        ui.label(RichText::new(&record.target).monospace());
+                        ui.label(record.count.to_string());
+                        ui.label(record.found.to_string());
+                        if ui.add_enabled(!self.scan.running, skin::button("Erneut")).clicked() {
+                            again = Some(record.clone());
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        if let Some(record) = again {
+            self.scan.target = record.target;
+            self.scan.limit = record.count;
+            commands.push(Command::SetScanLimit(record.count));
+            self.start_scan(ctx, commands);
+        }
     }
 
     fn start_scan(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
         let (start, end) = (self.scan.target.trim().to_owned(), String::new());
         let limit = self.scan.limit;
+        self.scan.last_run = Some((start.clone(), limit));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.scan.cancel = Some(cancel.clone());
         self.scan.cancelled = false;
