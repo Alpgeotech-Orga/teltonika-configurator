@@ -228,22 +228,28 @@ impl TelcoApp {
     }
 
     /// Own subnets, recently scanned ranges and subnets of known routers, without repeats.
-    /// Networks this PC is in or has scanned or knows routers in, newest first.
+    /// The networks of this PC's network interfaces (also routes into VPN tunnels).
     fn scan_suggestions(&self) -> Vec<String> {
-        let known = self.state.routers.iter().filter_map(|r| {
+        let mut nets: Vec<String> = Vec::new();
+        for cidr in self.scan.local_subnets.iter().filter(|cidr| cidr.contains('/')) {
+            if !nets.contains(cidr) {
+                nets.push(cidr.clone());
+            }
+        }
+        nets
+    }
+
+    /// The /24 networks of the routers that are saved or were found by a scan, without those of the
+    /// interfaces (they have their own row).
+    fn router_networks(&self) -> Vec<String> {
+        let own = self.scan_suggestions();
+        let saved = self.state.routers.iter().filter_map(|r| {
             let o = r.host.parse::<Ipv4Addr>().ok()?.octets();
             Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
         });
         let mut nets: Vec<String> = Vec::new();
-        for cidr in self
-            .state
-            .cidr_history
-            .iter()
-            .cloned()
-            .chain(self.scan.local_subnets.iter().cloned())
-            .chain(known)
-        {
-            if cidr.contains('/') && !nets.contains(&cidr) {
+        for cidr in self.state.cidr_history.iter().cloned().chain(saved) {
+            if cidr.contains('/') && !own.contains(&cidr) && !nets.contains(&cidr) {
                 nets.push(cidr);
             }
         }
@@ -266,11 +272,16 @@ impl TelcoApp {
                 });
         });
         let mut picked: Option<String> = None;
-        let found_here = self.scan_suggestions();
-        if !found_here.is_empty() {
+        for (title, nets) in [
+            ("Netzwerkschnittstellen:", self.scan_suggestions()),
+            ("Bekannte Router:", self.router_networks()),
+        ] {
+            if nets.is_empty() {
+                continue;
+            }
             ui.horizontal_wrapped(|ui| {
-                ui.label("Dieser PC und zuletzt:");
-                for cidr in found_here {
+                ui.label(title);
+                for cidr in nets {
                     if ui.skin_button(&cidr).clicked() {
                         picked = Some(cidr);
                     }
@@ -283,7 +294,6 @@ impl TelcoApp {
             } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
                 self.scan.target = format!("{s}-{e}");
             }
-            commands.push(Command::AddCidrToHistory(target));
         }
 
         let ctx = ui.ctx().clone();
