@@ -114,10 +114,13 @@ pub fn scan_ip_range(
     let mut found: Vec<(Ipv4Addr, String)> = seen.into_iter().filter(|(_, mac)| is_teltonika_mac(mac)).collect();
     // The MAC says nothing across a VPN or a router, and new devices use other prefixes:
     // ask everything else for the RutOS REST API.
+    // In a local network only hosts that answered ARP exist, so only they are asked; behind a router
+    // or VPN every address has to be tried.
     let rest: Vec<Ipv4Addr> = hosts
         .iter()
         .copied()
         .filter(|ip| !found.iter().any(|(f, _)| f == ip))
+        .filter(|ip| method == Method::Https || macs.contains_key(ip))
         .collect();
     crate::trace!("HTTPS-Erkennung für {} weitere Adressen", rest.len());
     for ip in probe_rutos(&rest, cancel) {
@@ -203,7 +206,7 @@ mod arp {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use pnet::datalink::{self, Channel, Config, NetworkInterface};
+    use pnet::datalink::{self, Channel, Config, DataLinkReceiver, NetworkInterface};
     use pnet::packet::Packet;
     use pnet::packet::arp::{ArpHardwareTypes, ArpOperations, ArpPacket, MutableArpPacket};
     use pnet::packet::ethernet::{EtherTypes, EthernetPacket, MutableEthernetPacket};
@@ -211,8 +214,11 @@ mod arp {
 
     const FRAME_LEN: usize = 42;
     /// Two rounds: a request or reply lost the first time gets a second chance.
-    const ROUNDS: usize = 2;
-    const ROUND_TIME: Duration = Duration::from_millis(900);
+    const ROUNDS: usize = 3;
+    /// Requests sent in one go, then a short pause.
+    const BATCH: usize = 16;
+    const BATCH_PAUSE: Duration = Duration::from_millis(15);
+    const ROUND_TIME: Duration = Duration::from_millis(600);
 
     /// Whether Npcap's `Packet.dll` can be loaded. The program links it lazily, so a PC
     /// without Npcap starts fine and just uses the ping fallback.
@@ -237,12 +243,18 @@ mod arp {
         }
         let mut found: HashMap<Ipv4Addr, MacAddr> = HashMap::new();
         let mut reachable = false;
+        let mut failure: Option<String> = None;
         for iface in datalink::interfaces() {
-            let (Some(mac), true) = (iface.mac, iface.is_up() && !iface.is_loopback()) else {
+            // Npcap reports every adapter on Windows as "not up", so the flag only counts elsewhere.
+            // Virtual adapters (WireGuard, OpenVPN) have an all-zero MAC and no ARP.
+            let usable = (cfg!(windows) || iface.is_up()) && !iface.is_loopback();
+            let (Some(mac), true) = (iface.mac.filter(|m| *m != MacAddr::zero()), usable) else {
+                crate::trace!("Schnittstelle {} ({}) übersprungen", iface.name, iface.description);
                 continue;
             };
+            // An adapter without an address (0.0.0.0/0, e.g. Bluetooth) would match every host.
             let Some(net) = iface.ips.iter().find_map(|n| match n.ip() {
-                std::net::IpAddr::V4(ip) if n.is_ipv4() => Some((ip, *n)),
+                std::net::IpAddr::V4(ip) if n.is_ipv4() && !ip.is_unspecified() && n.prefix() > 0 => Some((ip, *n)),
                 _ => None,
             }) else {
                 continue;
@@ -255,17 +267,23 @@ mod arp {
             if targets.is_empty() {
                 continue;
             }
-            reachable = true;
             crate::trace!(
                 "ARP über {} ({}, MAC {mac}): {} Adressen",
                 iface.name,
                 net.0,
                 targets.len()
             );
-            scan_interface(&iface, mac, net.0, &targets, &mut found, cancel)?;
+            // One adapter failing (cable out, no rights) must not stop the others.
+            match scan_interface(&iface, mac, net.0, &targets, &mut found, cancel) {
+                Ok(()) => reachable = true,
+                Err(why) => {
+                    crate::trace!("ARP über {} fehlgeschlagen: {why}", iface.name);
+                    failure = Some(why);
+                }
+            }
         }
         if !reachable {
-            return Err(NOT_LOCAL.into());
+            return Err(failure.unwrap_or_else(|| NOT_LOCAL.to_owned()));
         }
         Ok(found.into_iter().map(|(ip, mac)| (ip, mac.to_string())).collect())
     }
@@ -291,24 +309,41 @@ mod arp {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            for target in targets.iter().filter(|t| !found.contains_key(t)) {
-                if let Some(Err(e)) = tx.send_to(&request(mac, own_ip, *target), None) {
-                    return Err(e.to_string());
+            let pending: Vec<Ipv4Addr> = targets.iter().copied().filter(|t| !found.contains_key(t)).collect();
+            // Small batches with a short pause: a burst of hundreds of broadcasts is partly lost on
+            // Wi-Fi. The driver keeps the replies meanwhile, they are read after the last batch.
+            for batch in pending.chunks(BATCH) {
+                for target in batch {
+                    if let Some(Err(e)) = tx.send_to(&request(mac, own_ip, *target), None) {
+                        return Err(e.to_string());
+                    }
                 }
+                std::thread::sleep(BATCH_PAUSE);
             }
-            let deadline = Instant::now() + ROUND_TIME;
-            while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
-                let Ok(frame) = rx.next() else { continue }; // read timeout: look at the clock again
-                if let Some((ip, sender)) = reply(frame).filter(|(ip, _)| targets.contains(ip)) {
-                    crate::trace!("ARP-Antwort {ip} = {sender}");
-                    found.insert(ip, sender);
-                }
-            }
+            drain(rx.as_mut(), Instant::now() + ROUND_TIME, targets, found, cancel);
             if targets.iter().all(|t| found.contains_key(t)) {
                 break;
             }
         }
         Ok(())
+    }
+
+    /// Reads frames until `until`, keeping the ARP replies of `targets`.
+    fn drain(
+        rx: &mut dyn DataLinkReceiver,
+        until: Instant,
+        targets: &[Ipv4Addr],
+        found: &mut HashMap<Ipv4Addr, MacAddr>,
+        cancel: &AtomicBool,
+    ) {
+        while Instant::now() < until && !cancel.load(Ordering::Relaxed) {
+            let Ok(frame) = rx.next() else { continue }; // read timeout: look at the clock again
+            if let Some((ip, sender)) = reply(frame).filter(|(ip, _)| targets.contains(ip))
+                && found.insert(ip, sender).is_none()
+            {
+                crate::trace!("ARP-Antwort {ip} = {sender}");
+            }
+        }
     }
 
     fn request(src_mac: MacAddr, src_ip: Ipv4Addr, target: Ipv4Addr) -> [u8; FRAME_LEN] {
