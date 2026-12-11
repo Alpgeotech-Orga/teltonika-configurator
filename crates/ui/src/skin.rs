@@ -433,3 +433,35 @@ pub fn banner_frame() -> egui::Frame {
         .stroke(Stroke::new(1.0, Color32::from_rgb(0xA9, 0xCE, 0xEE)))
         .inner_margin(egui::Margin::symmetric(14, 10))
 }
+
+/// A small clipboard icon button, drawn by hand because the fonts have no clipboard glyph.
+pub fn paste_icon(ui: &mut Ui, rect: egui::Rect) -> Response {
+    let response = ui.interact(rect, ui.next_auto_id().with("paste-icon"), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Einfügen"));
+    let hot = response.hovered();
+    let down = response.is_pointer_button_down_on();
+    let (fill, edge) = match (down, hot) {
+        (true, _) => (SELECTION, BLUE),
+        (_, true) => (SURFACE_HOT, BLUE),
+        _ => (SURFACE, BORDER),
+    };
+    let painter = ui.painter();
+    painter.rect(rect, 2.0, fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    // the clipboard: a board with a clip on top and two lines of text
+    let c = rect.center();
+    let ink = if hot { BLUE } else { TEXT };
+    let board = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 1.0), egui::vec2(10.0, 12.0));
+    painter.rect_stroke(board, 1.5, Stroke::new(1.3, ink), egui::StrokeKind::Inside);
+    let clip = egui::Rect::from_center_size(egui::pos2(c.x, board.top()), egui::vec2(5.0, 3.5));
+    painter.rect_filled(clip, 1.0, ink);
+    for dy in [-0.5, 2.5] {
+        painter.line_segment(
+            [
+                egui::pos2(c.x - 2.5, c.y + 1.0 + dy),
+                egui::pos2(c.x + 2.5, c.y + 1.0 + dy),
+            ],
+            Stroke::new(1.0, ink),
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

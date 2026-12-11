@@ -453,16 +453,21 @@ impl TelcoApp {
 
     fn show_password_prompt(&mut self, ctx: &egui::Context) {
         let Some(prompt) = &mut self.prompt else { return };
-        let label = self.state.active_router().map(|r| r.describe()).unwrap_or_default();
         let (mut ok, mut cancel) = (false, false);
+        let host = self.state.active_router().map(|r| r.host.clone()).unwrap_or_default();
         egui::Modal::new(egui::Id::unique("password")).show(ctx, |ui| {
             ui.set_width(320.0);
-            ui.heading("Passwort");
-            let for_label = ui.label(format!("für '{label}'"));
+            let for_label = ui.label(format!("Passwort für {host}"));
             let edit = ui
                 .add(
                     egui::TextEdit::singleline(&mut prompt.input)
                         .password(true)
+                        .margin(egui::Margin {
+                            left: 12,
+                            right: 40,
+                            top: 4,
+                            bottom: 4,
+                        })
                         .desired_width(f32::INFINITY),
                 )
                 .labelled_by(for_label.id);
@@ -470,7 +475,19 @@ impl TelcoApp {
             if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 ok = true;
             }
-            ui.weak("Wird nur im Arbeitsspeicher gehalten, nie gespeichert.");
+            // A small paste button inside the right end of the field.
+            let rect = edit.rect;
+            let paste_rect = egui::Rect::from_min_max(
+                egui::pos2(rect.right() - 30.0, rect.top() + 4.0),
+                egui::pos2(rect.right() - 6.0, rect.bottom() - 4.0),
+            );
+            let paste = skin::paste_icon(ui, paste_rect).on_hover_text("Aus der Zwischenablage einfügen");
+            if paste.clicked() {
+                // The paste arrives as an event next frame; the field has the focus and takes it.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                edit.request_focus();
+            }
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ok |= ui.add(skin::button("OK").primary()).clicked();
                 cancel |= ui.skin_button("Abbrechen").clicked();
