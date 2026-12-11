@@ -18,7 +18,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("TelCo")
         .with_inner_size([1000.0, 780.0])
-        .with_min_inner_size([800.0, 560.0]);
+        .with_min_inner_size([960.0, 560.0]);
     // The window and taskbar icon; without it Windows shows the generic placeholder.
     match eframe::icon_data::from_png_bytes(APP_ICON_PNG) {
         Ok(icon) => viewport = viewport.with_icon(icon),

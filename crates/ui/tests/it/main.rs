@@ -21,11 +21,11 @@ fn every_menu_entry_is_reachable_by_its_visible_label() {
 #[test]
 fn without_a_router_the_bar_says_so_and_commands_need_one() {
     let mut h = harness();
-    h.get_by_label_contains("Kein aktiver Router");
+    h.get_by_label_contains("Kein Router ausgewählt");
     h.get_by_label("WireGuard importieren").click();
     h.run();
     assert_eq!(h.state().screen(), Screen::Wireguard);
-    h.get_by_label("Kein aktiver Router.");
+    h.get_by_label("Kein Router ausgewählt.");
 }
 
 #[test]

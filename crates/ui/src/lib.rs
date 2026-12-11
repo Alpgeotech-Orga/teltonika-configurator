@@ -431,7 +431,7 @@ impl TelcoApp {
         let (text, lamp) = match self.state.active_router() {
             Some(r) => (
                 format!(
-                    "Aktiver Router:  {}   IP: {}   MAC: {}",
+                    "Ausgewählter Router:  {}   IP: {}   MAC: {}",
                     r.device_name.as_deref().unwrap_or("?"),
                     r.host,
                     r.mac.as_deref().unwrap_or("?")
@@ -439,7 +439,7 @@ impl TelcoApp {
                 skin::GREEN,
             ),
             None => (
-                "Kein aktiver Router — unter 'Gemerkte Router' oder 'Netzwerk scannen' einen auswählen.".to_owned(),
+                "Kein Router ausgewählt — unter 'Gemerkte Router' oder 'Netzwerk scannen' einen wählen.".to_owned(),
                 skin::AMBER,
             ),
         };

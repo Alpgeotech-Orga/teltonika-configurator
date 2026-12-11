@@ -245,7 +245,7 @@ impl TelcoApp {
                     if ui
                         .add_enabled(
                             !active,
-                            skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active),
+                            skin::button(if active { "Ausgewählt" } else { "Auswählen" }).selected(active),
                         )
                         .clicked()
                     {
@@ -544,13 +544,13 @@ impl TelcoApp {
                 let known = known.is_some();
                 let active = self.state.active_host.as_deref() == Some(ip.to_string().as_str());
                 row.col(|ui| {
-                    // The router in use shows as "Aktiv" and cannot be activated again.
+                    // The selected router shows as "Ausgewählt" and cannot be selected again.
                     if active {
-                        ui.add_enabled(false, skin::button("Aktiv"));
+                        ui.add_enabled(false, skin::button("Ausgewählt"));
                         return;
                     }
                     if ui
-                        .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
+                        .skin_button(if known { "Auswählen" } else { "Hinzufügen…" })
                         .clicked()
                     {
                         if known {
@@ -597,7 +597,7 @@ impl TelcoApp {
             "Firmware, Interfaces und WireGuard-Konfiguration. RutOS liefert keinen Live-Tunnelstatus über die REST-API.",
         );
         if self.state.active_router().is_none() {
-            ui.label("Kein aktiver Router.");
+            ui.label("Kein Router ausgewählt.");
             return;
         }
         let ctx = ui.ctx().clone();
@@ -642,7 +642,7 @@ impl TelcoApp {
             "Eine .conf-Datei (wg-quick) als Interface und Peers auf den Router einspielen. Ein vorhandener Tunnel-Name wird nie überschrieben.",
         );
         if self.state.active_router().is_none() {
-            ui.label("Kein aktiver Router.");
+            ui.label("Kein Router ausgewählt.");
             return;
         }
         let ctx = ui.ctx().clone();
