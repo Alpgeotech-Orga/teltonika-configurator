@@ -268,10 +268,10 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_limit_defaults_to_1024_and_stays_in_bounds() {
+    fn the_scan_limit_defaults_to_256_and_stays_in_bounds() {
         let mut s = State::new();
-        assert_eq!(s.scan_limit(), 1024);
-        assert_eq!(State::from_json(r#"{"routers": []}"#).scan_limit(), 1024);
+        assert_eq!(s.scan_limit(), 256);
+        assert_eq!(State::from_json(r#"{"routers": []}"#).scan_limit(), 256);
         s.apply(Command::SetScanLimit(4096));
         assert_eq!(s.scan_limit(), 4096);
         s.apply(Command::SetScanLimit(0));

@@ -42,7 +42,10 @@ impl ScanUi {
         };
         Self {
             target,
-            limit: state.scan_limit(),
+            // Only the sizes of the buttons can be chosen, so a saved other value falls back to the default.
+            limit: Some(state.scan_limit())
+                .filter(|limit| LIMIT_PRESETS.contains(limit))
+                .unwrap_or(telco_core::scan::DEFAULT_SCAN_LIMIT),
             cancel: None,
             cancelled: false,
             running: false,
@@ -258,16 +261,9 @@ impl TelcoApp {
             }
         });
         ui.horizontal(|ui| {
-            let label = ui.label("Anzahl");
+            ui.label("Anzahl");
             let before = self.scan.limit;
-            ui.add(
-                egui::DragValue::new(&mut self.scan.limit)
-                    .range(1..=telco_core::scan::MAX_SCAN_LIMIT)
-                    .speed(16.0)
-                    .suffix(" Adressen"),
-            )
-            .labelled_by(label.id);
-            // One click for the usual sizes; the one in use is shown pressed.
+            // The sizes to pick from; the one in use is shown pressed.
             for preset in LIMIT_PRESETS {
                 if ui
                     .add(skin::button(preset.to_string()).selected(self.scan.limit == preset))
@@ -276,7 +272,7 @@ impl TelcoApp {
                     self.scan.limit = preset;
                 }
             }
-            ui.weak("bei einer Start-IP: so viele ab dort aufwärts, sonst höchstens so viele");
+            ui.weak("Adressen: bei einer Start-IP so viele ab dort aufwärts, sonst höchstens so viele");
             if self.scan.limit != before {
                 commands.push(Command::SetScanLimit(self.scan.limit));
             }

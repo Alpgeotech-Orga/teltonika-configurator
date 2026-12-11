@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 pub const TELTONIKA_OUI_PREFIXES: [&str; 2] = ["00-1e-42", "20-97-27"];
 /// At most one /22.
 /// How many addresses one scan covers unless the user raises or lowers the limit.
-pub const DEFAULT_SCAN_LIMIT: usize = 1024;
+pub const DEFAULT_SCAN_LIMIT: usize = 256;
 /// The largest limit that can be entered (a /16).
 pub const MAX_SCAN_LIMIT: usize = 65_536;
 
@@ -341,7 +341,7 @@ mod tests {
     fn suggested_range_is_capped() {
         let (s, e) = suggested_range("10.0.0.0/16", DEFAULT_SCAN_LIMIT).unwrap();
         assert_eq!(s, Ipv4Addr::new(10, 0, 0, 1));
-        assert_eq!(e, Ipv4Addr::new(10, 0, 4, 0));
+        assert_eq!(e, Ipv4Addr::new(10, 0, 1, 0));
     }
 
     #[test]
