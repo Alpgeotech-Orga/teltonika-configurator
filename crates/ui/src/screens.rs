@@ -152,8 +152,13 @@ fn data_table(
             .min_scrolled_height(0.0)
             .max_scroll_height(max_height)
             .auto_shrink([false, true]);
-        for _ in titles {
-            table = table.column(egui_extras::Column::auto().at_least(120.0));
+        for index in 0..titles.len() {
+            // The last column takes the rest, so the table always reaches the right edge.
+            table = table.column(if index + 1 == titles.len() {
+                egui_extras::Column::remainder().at_least(120.0)
+            } else {
+                egui_extras::Column::auto().at_least(120.0)
+            });
         }
         table
             .header(26.0, |mut header| {
@@ -226,8 +231,12 @@ impl TelcoApp {
                     ui.label(r.mac.as_deref().unwrap_or("?"));
                 });
                 row.col(|ui| {
+                    // The active router cannot be activated again.
                     if ui
-                        .add(skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active))
+                        .add_enabled(
+                            !active,
+                            skin::button(if active { "Aktiv" } else { "Aktivieren" }).selected(active),
+                        )
                         .clicked()
                     {
                         commands.push(Command::SelectRouter(r.host.clone()));
@@ -528,7 +537,13 @@ impl TelcoApp {
                     ui.label(if mac.is_empty() { "nicht sichtbar" } else { mac.as_str() });
                 });
                 let known = known.is_some();
+                let active = self.state.active_host.as_deref() == Some(ip.to_string().as_str());
                 row.col(|ui| {
+                    // The router in use shows as "Aktiv" and cannot be activated again.
+                    if active {
+                        ui.add_enabled(false, skin::button("Aktiv"));
+                        return;
+                    }
                     if ui
                         .skin_button(if known { "Aktivieren" } else { "Hinzufügen…" })
                         .clicked()
