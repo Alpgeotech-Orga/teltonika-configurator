@@ -11,8 +11,8 @@ use telco_core::{Command, RouterEntry, State};
 use crate::skin::{self, UiExt};
 use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 
-/// Limits offered as buttons next to the limit field: 264 addresses and the default.
-const LIMIT_PRESETS: [usize; 2] = [264, telco_core::scan::DEFAULT_SCAN_LIMIT];
+/// Counts offered as buttons next to the count field: one address, 264 and the default.
+const LIMIT_PRESETS: [usize; 3] = [1, 264, telco_core::scan::DEFAULT_SCAN_LIMIT];
 
 pub(crate) struct ScanUi {
     /// What to scan: CIDR, single IP or range (see `telco_core::scan::parse_target`).
@@ -225,7 +225,7 @@ impl TelcoApp {
         skin::heading(ui, "Router scannen");
         hint(
             ui,
-            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Erlaubt: 10.0.0.0/24, 10.0.0.1-50, 10.0.0.1-10.0.1.20 oder eine einzelne IP.",
+            "Sucht Teltonika-Router per ARP (lokales Netz) und per HTTPS (auch hinter VPN). Eingabe: ein Netz (10.0.0.0/24), ein Bereich (10.0.0.1-50 oder 10.0.0.1-10.0.1.20) oder eine Start-IP: dann werden so viele Adressen ab dort aufwärts abgefragt, wie bei \"Adressen\" steht (1 = nur diese).",
         );
 
         let ctx = ui.ctx().clone();
@@ -258,7 +258,7 @@ impl TelcoApp {
             }
         });
         ui.horizontal(|ui| {
-            let label = ui.label("Limit");
+            let label = ui.label("Adressen");
             let before = self.scan.limit;
             ui.add(
                 egui::DragValue::new(&mut self.scan.limit)
@@ -276,7 +276,7 @@ impl TelcoApp {
                     self.scan.limit = preset;
                 }
             }
-            ui.weak("= höchstens so viele Adressen pro Scan");
+            ui.weak("bei einer Start-IP: so viele ab dort aufwärts, sonst höchstens so viele");
             if self.scan.limit != before {
                 commands.push(Command::SetScanLimit(self.scan.limit));
             }
@@ -284,12 +284,12 @@ impl TelcoApp {
         match describe_target(&self.scan.target, self.scan.limit) {
             Ok(text) => {
                 ui.weak(text);
-                // A bare address is one host. Offer the whole /24 around it.
+                // A bare address is a start point. Offer the whole /24 around it as well.
                 if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>() {
                     let o = ip.octets();
                     let block = format!("{}.{}.{}.0/24", o[0], o[1], o[2]);
                     ui.horizontal(|ui| {
-                        ui.weak("Nur diese eine Adresse. Das ganze Netz scannen:");
+                        ui.weak("Oder das ganze Netz:");
                         if ui.skin_button(&block).clicked() {
                             self.scan.target = block;
                         }

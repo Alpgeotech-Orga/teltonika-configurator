@@ -59,8 +59,9 @@ pub fn suggested_range(cidr: &str, limit: usize) -> Result<(Ipv4Addr, Ipv4Addr),
     Ok((hosts[0], hosts[hosts.len() - 1]))
 }
 
-/// What to scan, as typed by the user: a CIDR block (`10.0.0.0/24`), a single IP (`10.0.0.3`) or a
-/// range (`10.0.0.1-50` or `10.0.0.1-10.0.1.20`).
+/// What to scan, as typed by the user: a CIDR block (`10.0.0.0/24`), a range (`10.0.0.1-50` or
+/// `10.0.0.1-10.0.1.20`) or a start address (`10.0.0.3`), which stands for `limit` addresses from
+/// there on.
 pub fn parse_target(text: &str, limit: usize) -> Result<Vec<Ipv4Addr>, ScanError> {
     let text = text.trim();
     if let Some((_, prefix)) = text.split_once('/') {
@@ -74,7 +75,10 @@ pub fn parse_target(text: &str, limit: usize) -> Result<Vec<Ipv4Addr>, ScanError
         return cidr_hosts(text);
     }
     let Some((first, last)) = text.split_once('-') else {
-        return Ok(vec![parse_ip(text)?]);
+        // A bare address is where to start: scan `limit` addresses upwards (a limit of 1 is just it).
+        let first = parse_ip(text)?;
+        let last = u32::from(first).saturating_add(limit.saturating_sub(1).try_into().unwrap_or(u32::MAX));
+        return range_hosts(first, Ipv4Addr::from(last), limit);
     };
     let first = parse_ip(first)?;
     let last = last.trim();
@@ -113,7 +117,12 @@ pub fn describe_target(text: &str, limit: usize) -> Result<String, ScanError> {
         format!("{first} – {last} ({count} Adressen)")
     };
     let Some((ip, prefix)) = text.trim().split_once('/') else {
-        return Ok(range);
+        let from_start = !text.contains('-') && count > 1;
+        return Ok(if from_start {
+            format!("{range}, ab der Start-IP aufwärts")
+        } else {
+            range
+        });
     };
     // `parse_target` has validated both parts.
     let (ip, prefix) = (u32::from(parse_ip(ip)?), prefix.trim().parse::<u32>().unwrap_or(32));
@@ -299,9 +308,24 @@ mod tests {
         );
         assert_eq!(d("10.0.0.7/32").unwrap(), "Netz 10.0.0.7/32: 10.0.0.7 (1 Adresse)");
         assert_eq!(d("10.0.0.1-50").unwrap(), "10.0.0.1 – 10.0.0.50 (50 Adressen)");
-        assert_eq!(d("10.0.0.9").unwrap(), "10.0.0.9 (1 Adresse)");
+        assert_eq!(describe_target("10.0.0.9", 1).unwrap(), "10.0.0.9 (1 Adresse)");
+        assert_eq!(
+            describe_target("10.0.0.9", 5).unwrap(),
+            "10.0.0.9 – 10.0.0.13 (5 Adressen), ab der Start-IP aufwärts"
+        );
         assert!(matches!(d("10.111.0.0/16"), Err(ScanError::TooLarge(..))));
         assert!(d("nonsense").is_err());
+    }
+
+    #[test]
+    fn a_start_address_scans_upwards_by_the_limit() {
+        let hosts = parse_target("10.111.4.20", 1024).unwrap();
+        assert_eq!(hosts.len(), 1024);
+        assert_eq!(hosts[0], Ipv4Addr::new(10, 111, 4, 20));
+        assert_eq!(hosts[1023], Ipv4Addr::new(10, 111, 8, 19));
+        assert_eq!(parse_target("10.0.0.250", 10).unwrap().len(), 10);
+        // The top of the address space ends the range instead of wrapping around.
+        assert_eq!(parse_target("255.255.255.250", 100).unwrap().len(), 6);
     }
 
     #[test]
@@ -351,15 +375,12 @@ mod tests {
                 .len(),
             9
         );
-        assert_eq!(
-            parse_target("10.0.0.9", DEFAULT_SCAN_LIMIT).unwrap(),
-            vec![Ipv4Addr::new(10, 0, 0, 9)]
-        );
+        assert_eq!(parse_target("10.0.0.9", 1).unwrap(), vec![Ipv4Addr::new(10, 0, 0, 9)]);
         assert_eq!(parse_target("10.0.0.9-3", DEFAULT_SCAN_LIMIT), Err(ScanError::Reversed));
         assert!(parse_target("10.0.0.1-", DEFAULT_SCAN_LIMIT).is_err());
         assert!(parse_target("", DEFAULT_SCAN_LIMIT).is_err());
         assert_eq!(
-            hosts_in_range("10.0.0.3", "", DEFAULT_SCAN_LIMIT).unwrap(),
+            hosts_in_range("10.0.0.3", "", 1).unwrap(),
             vec![Ipv4Addr::new(10, 0, 0, 3)]
         );
         assert!(matches!(
