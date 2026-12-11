@@ -16,8 +16,8 @@ use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
 const EXAMPLES: [(&str, &str); 5] = [
     ("192.168.1.0/24", "ganzes Netz"),
     ("192.168.1.1-50", "Bereich"),
-    ("192.168.0.1-192.168.1.254", "über zwei Netze (Anzahl 512)"),
-    ("192.168.1.20", "ab dieser IP aufwärts (Anzahl)"),
+    ("192.168.0.1-192.168.1.254", "über zwei Netze (Limit 512)"),
+    ("192.168.1.20", "ab dieser IP aufwärts (Limit)"),
     ("192.168.1.20/32", "genau eine IP"),
 ];
 
@@ -298,117 +298,120 @@ impl TelcoApp {
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
-        let mut picked: Option<String> = None;
-        for (title, nets) in [
-            ("Netzwerkschnittstellen:", self.scan_suggestions()),
-            ("Bekannte Router:", self.router_networks()),
-        ] {
-            if nets.is_empty() {
-                continue;
+        let ctx = ui.ctx().clone();
+        skin::section(ui, "Suche", |ui| {
+            let mut picked: Option<String> = None;
+            for (title, nets) in [
+                ("Netzwerkschnittstellen:", self.scan_suggestions()),
+                ("Bekannte Router:", self.router_networks()),
+            ] {
+                if nets.is_empty() {
+                    continue;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(title);
+                    for cidr in nets {
+                        if ui.skin_button(&cidr).clicked() {
+                            picked = Some(cidr);
+                        }
+                    }
+                });
             }
+            if let Some(target) = picked {
+                if parse_target(&target, self.scan.limit).is_ok() {
+                    self.scan.target = target.clone();
+                } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
+                    self.scan.target = format!("{s}-{e}");
+                }
+            }
+
             ui.horizontal_wrapped(|ui| {
-                ui.label(title);
-                for cidr in nets {
-                    if ui.skin_button(&cidr).clicked() {
-                        picked = Some(cidr);
+                let label = ui.label("Netzwerk");
+                let field = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.scan.target)
+                            .desired_width(260.0)
+                            // the usual padding of the theme (the buttons'), more room at the right for the info circle
+                            .margin(egui::Margin {
+                                left: 12,
+                                right: 30,
+                                top: 4,
+                                bottom: 4,
+                            }),
+                    )
+                    .labelled_by(label.id);
+                skin::info_dot(ui, field.rect).on_hover_ui(|ui| {
+                    egui::Grid::new("scan-examples")
+                        .num_columns(2)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for (example, meaning) in EXAMPLES {
+                                ui.label(RichText::new(example).monospace().strong());
+                                ui.label(meaning);
+                                ui.end_row();
+                            }
+                        });
+                });
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if self.scan.running {
+                    // The same button stops the scan; it waits for the requests already on their way.
+                    let stopping = self
+                        .scan
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+                    let label = if stopping { "Wird abgebrochen…" } else { "Abbrechen" };
+                    if ui.add_enabled(!stopping, skin::button(label).danger()).clicked()
+                        && let Some(cancel) = &self.scan.cancel
+                    {
+                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else if ui.add(skin::button("Scannen").primary()).clicked() || enter {
+                    self.start_scan(&ctx, commands);
+                }
+                if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>()
+                    && ui.skin_button("Direkt hinzufügen").clicked()
+                {
+                    self.scan.adding = Some((ip, String::new(), "admin".into()));
+                }
+                ui.add_space(12.0);
+                let label = ui.label("Limit");
+                label.on_hover_text(
+                    "Höchstens so viele Adressen pro Scan. Bei einer einzelnen Start-IP: so viele ab dort aufwärts.",
+                );
+                let before = self.scan.limit;
+                // The sizes to pick from; the one in use is shown pressed.
+                for preset in LIMIT_PRESETS {
+                    if ui
+                        .add(skin::button(preset.to_string()).selected(self.scan.limit == preset))
+                        .clicked()
+                    {
+                        self.scan.limit = preset;
                     }
                 }
-            });
-        }
-        if let Some(target) = picked {
-            if parse_target(&target, self.scan.limit).is_ok() {
-                self.scan.target = target.clone();
-            } else if let Ok((s, e)) = suggested_range(&target, self.scan.limit) {
-                self.scan.target = format!("{s}-{e}");
-            }
-        }
-
-        let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            let label = ui.label("Netzwerk");
-            let field = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.scan.target)
-                        .desired_width(260.0)
-                        // the usual padding of the theme (the buttons'), more room at the right for the info circle
-                        .margin(egui::Margin {
-                            left: 12,
-                            right: 30,
-                            top: 4,
-                            bottom: 4,
-                        }),
-                )
-                .labelled_by(label.id);
-            skin::info_dot(ui, field.rect).on_hover_ui(|ui| {
-                egui::Grid::new("scan-examples")
-                    .num_columns(2)
-                    .spacing([16.0, 2.0])
-                    .show(ui, |ui| {
-                        for (example, meaning) in EXAMPLES {
-                            ui.label(RichText::new(example).monospace().strong());
-                            ui.label(meaning);
-                            ui.end_row();
-                        }
-                    });
-            });
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if self.scan.running {
-                // The same button stops the scan; it waits for the requests already on their way.
-                let stopping = self
-                    .scan
-                    .cancel
-                    .as_ref()
-                    .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
-                let label = if stopping { "Wird abgebrochen…" } else { "Abbrechen" };
-                if ui.add_enabled(!stopping, skin::button(label).danger()).clicked()
-                    && let Some(cancel) = &self.scan.cancel
-                {
-                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                if self.scan.limit != before {
+                    commands.push(Command::SetScanLimit(self.scan.limit));
                 }
-            } else if ui.add(skin::button("Scannen").primary()).clicked() || enter {
-                self.start_scan(&ctx, commands);
-            }
-            if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>()
-                && ui.skin_button("Direkt hinzufügen").clicked()
-            {
-                self.scan.adding = Some((ip, String::new(), "admin".into()));
+            });
+            match describe_target(&self.scan.target, self.scan.limit) {
+                Ok(text) => {
+                    ui.weak(text);
+                    // A bare address is a start point. Offer the whole /24 around it as well.
+                    if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>() {
+                        let o = ip.octets();
+                        let block = format!("{}.{}.{}.0/24", o[0], o[1], o[2]);
+                        ui.horizontal(|ui| {
+                            ui.weak("Oder das ganze Netz:");
+                            if ui.skin_button(&block).clicked() {
+                                self.scan.target = block;
+                            }
+                        });
+                    }
+                }
+                Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
+                Err(_) => {}
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("Anzahl");
-            let before = self.scan.limit;
-            // The sizes to pick from; the one in use is shown pressed.
-            for preset in LIMIT_PRESETS {
-                if ui
-                    .add(skin::button(preset.to_string()).selected(self.scan.limit == preset))
-                    .clicked()
-                {
-                    self.scan.limit = preset;
-                }
-            }
-            ui.weak("Adressen: bei einer Start-IP so viele ab dort aufwärts, sonst höchstens so viele");
-            if self.scan.limit != before {
-                commands.push(Command::SetScanLimit(self.scan.limit));
-            }
-        });
-        match describe_target(&self.scan.target, self.scan.limit) {
-            Ok(text) => {
-                ui.weak(text);
-                // A bare address is a start point. Offer the whole /24 around it as well.
-                if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>() {
-                    let o = ip.octets();
-                    let block = format!("{}.{}.{}.0/24", o[0], o[1], o[2]);
-                    ui.horizontal(|ui| {
-                        ui.weak("Oder das ganze Netz:");
-                        if ui.skin_button(&block).clicked() {
-                            self.scan.target = block;
-                        }
-                    });
-                }
-            }
-            Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
-            Err(_) => {}
-        }
 
         if self.scan.running {
             ui.horizontal(|ui| {
@@ -448,7 +451,7 @@ impl TelcoApp {
                 "scan-history",
                 // below the rows: the title row, the section margin and the card margin
                 (ui.available_height() - 60.0).max(60.0),
-                &["Netzwerk", "Anzahl", "Router", ""],
+                &["Netzwerk", "Limit", "Router", ""],
                 history.len(),
                 |mut row, index| {
                     let record = &history[index];
