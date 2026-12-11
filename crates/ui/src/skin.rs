@@ -406,8 +406,9 @@ pub fn statusbar_frame() -> egui::Frame {
 pub fn info_dot(ui: &mut Ui, field: egui::Rect) -> Response {
     let radius = 8.0;
     let center = egui::pos2(field.right() - radius - 8.0, field.center().y);
-    let rect = egui::Rect::from_center_size(center, vec2(2.0 * radius, 2.0 * radius));
-    let response = ui.interact(rect, ui.next_auto_id().with("info-dot"), Sense::hover());
+    // The area that shows the help is bigger than the circle: the right end of the field, full height.
+    let hit = egui::Rect::from_min_max(egui::pos2(field.right() - 44.0, field.top()), field.right_bottom());
+    let response = ui.interact(hit, ui.next_auto_id().with("info-dot"), Sense::hover());
     let fill = if response.hovered() {
         Color32::from_rgb(0x10, 0x6E, 0xBE)
     } else {
