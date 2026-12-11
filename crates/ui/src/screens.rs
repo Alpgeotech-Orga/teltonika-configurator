@@ -276,6 +276,7 @@ impl TelcoApp {
                     self.scan.limit = preset;
                 }
             }
+            ui.weak("= höchstens so viele Adressen pro Scan");
             if self.scan.limit != before {
                 commands.push(Command::SetScanLimit(self.scan.limit));
             }
@@ -283,6 +284,17 @@ impl TelcoApp {
         match describe_target(&self.scan.target, self.scan.limit) {
             Ok(text) => {
                 ui.weak(text);
+                // A bare address is one host. Offer the whole /24 around it.
+                if let Ok(ip) = self.scan.target.trim().parse::<Ipv4Addr>() {
+                    let o = ip.octets();
+                    let block = format!("{}.{}.{}.0/24", o[0], o[1], o[2]);
+                    ui.horizontal(|ui| {
+                        ui.weak("Nur diese eine Adresse. Das ganze Netz scannen:");
+                        if ui.skin_button(&block).clicked() {
+                            self.scan.target = block;
+                        }
+                    });
+                }
             }
             Err(why) if !self.scan.target.trim().is_empty() => error_label(ui, &why.to_string()),
             Err(_) => {}
