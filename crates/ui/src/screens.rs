@@ -130,16 +130,6 @@ impl WgUi {
     }
 }
 
-/// A list that scrolls on its own once it is taller than `max_height`, so the rest of the screen
-/// stays where it is.
-fn scroll_list(ui: &mut egui::Ui, id: &str, max_height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
-    egui::ScrollArea::vertical()
-        .id_salt(id)
-        .max_height(max_height)
-        .auto_shrink([false, true])
-        .show(ui, add_contents);
-}
-
 /// A table whose title row stays put while the rows below it scroll. `row_ui` fills the cells of row
 /// `index`, one `row.col(..)` per title.
 fn data_table(
@@ -308,25 +298,6 @@ impl TelcoApp {
 
     pub(crate) fn show_scan(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         skin::heading(ui, "Router scannen");
-        // The examples give way first when the window is low; the lists below need the room.
-        let examples_height = (ui.available_height() - 470.0).min(210.0);
-        if examples_height >= 50.0 {
-            skin::info_box(ui, |ui| {
-                ui.label("Beispiele für das Feld „Netzwerk“:");
-                scroll_list(ui, "scan-examples-box", examples_height, |ui| {
-                    egui::Grid::new("scan-examples")
-                        .num_columns(2)
-                        .spacing([16.0, 2.0])
-                        .show(ui, |ui| {
-                            for (example, meaning) in EXAMPLES {
-                                ui.label(RichText::new(example).monospace().strong());
-                                ui.label(meaning);
-                                ui.end_row();
-                            }
-                        });
-                });
-            });
-        }
         let mut picked: Option<String> = None;
         for (title, nets) in [
             ("Netzwerkschnittstellen:", self.scan_suggestions()),
@@ -357,7 +328,20 @@ impl TelcoApp {
             let label = ui.label("Netzwerk");
             let field = ui
                 .add(egui::TextEdit::singleline(&mut self.scan.target).desired_width(260.0))
-                .labelled_by(label.id);
+                .labelled_by(label.id)
+                .on_hover_ui(|ui| {
+                    ui.label("Was hier eingegeben werden kann:");
+                    egui::Grid::new("scan-examples")
+                        .num_columns(2)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for (example, meaning) in EXAMPLES {
+                                ui.label(RichText::new(example).monospace().strong());
+                                ui.label(meaning);
+                                ui.end_row();
+                            }
+                        });
+                });
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if self.scan.running {
                 // The same button stops the scan; it waits for the requests already on their way.
