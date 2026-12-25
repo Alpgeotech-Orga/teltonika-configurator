@@ -78,6 +78,13 @@ pub enum Command {
     /// connection of the existing entry stay).
     UpsertRouter(RouterEntry),
     RemoveRouter(String),
+    /// Replaces the router with host `old_host` by `entry`, in the same place of the list. The host
+    /// may change; then the device data belongs to the new address and starts empty. The active
+    /// router stays active under its new host.
+    UpdateRouter {
+        old_host: String,
+        entry: RouterEntry,
+    },
     /// Makes the router with this host the active one for all actions.
     SelectRouter(String),
     /// After a successful login: remembers MAC, device name and time.
@@ -157,6 +164,23 @@ impl State {
                 }
                 None => self.routers.push(new),
             },
+            Command::UpdateRouter { old_host, mut entry } => {
+                match self.routers.iter().position(|r| r.host == old_host) {
+                    Some(at) => {
+                        let old = &self.routers[at];
+                        if old.host == entry.host {
+                            entry.mac = old.mac.clone();
+                            entry.device_name = old.device_name.clone();
+                            entry.last_connected = old.last_connected.clone();
+                        }
+                        if self.active_host.as_deref() == Some(old_host.as_str()) {
+                            self.active_host = Some(entry.host.clone());
+                        }
+                        self.routers[at] = entry;
+                    }
+                    None => self.routers.push(entry),
+                }
+            }
             Command::RemoveRouter(host) => {
                 self.routers.retain(|r| r.host != host);
                 if self.active_host.as_deref() == Some(host.as_str()) {
@@ -252,6 +276,23 @@ mod tests {
         assert_eq!((r.username.as_str(), r.name.as_str()), ("root", "10.0.0.1"));
         assert_eq!(r.device_name.as_deref(), Some("RUT260"));
         assert_eq!(r.mac.as_deref(), Some("aa"));
+    }
+
+    #[test]
+    fn update_changes_name_and_host_in_place_and_keeps_the_selection() {
+        let mut s = with_router();
+        s.apply(Command::UpsertRouter(RouterEntry::new("10.0.0.2", "admin", None)));
+        s.apply(Command::SelectRouter("10.0.0.1".into()));
+        let mut entry = RouterEntry::new("10.0.0.9", "root", None);
+        entry.name = "Büro".into();
+        s.apply(Command::UpdateRouter {
+            old_host: "10.0.0.1".into(),
+            entry,
+        });
+        assert_eq!(s.routers.len(), 2);
+        assert_eq!(s.routers[0].host, "10.0.0.9");
+        assert_eq!(s.routers[0].name, "Büro");
+        assert_eq!(s.active_host.as_deref(), Some("10.0.0.9"));
     }
 
     #[test]

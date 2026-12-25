@@ -8,7 +8,6 @@ use egui::{
 };
 
 const GROUND: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
-const SIDEBAR: Color32 = Color32::from_rgb(0xF7, 0xF7, 0xF7);
 const PANEL: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 const SURFACE: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
 const SURFACE_HOT: Color32 = Color32::from_rgb(0xE5, 0xF1, 0xFB);
@@ -16,9 +15,8 @@ const FIELD: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 const BORDER: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD4);
 const BORDER_HOT: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xA0);
 const TEXT: Color32 = Color32::from_rgb(0x1B, 0x1B, 0x1B);
-const MUTED: Color32 = Color32::from_rgb(0x5A, 0x5F, 0x66);
 const DISABLED: Color32 = Color32::from_rgb(0x9A, 0x9A, 0x9A);
-const BLUE: Color32 = Color32::from_rgb(0x00, 0x78, 0xD7);
+pub const BLUE: Color32 = Color32::from_rgb(0x00, 0x78, 0xD7);
 const SELECTION: Color32 = Color32::from_rgb(0xCC, 0xE4, 0xF7);
 const ERROR: Color32 = Color32::from_rgb(0xC6, 0x28, 0x28);
 
@@ -127,13 +125,6 @@ impl SkinButton {
     /// A button that stops something: outlined in red.
     pub fn danger(mut self) -> Self {
         self.danger = true;
-        self
-    }
-
-    /// A row of the side menu: no frame until hovered, an accent bar when selected.
-    pub fn nav(mut self) -> Self {
-        self.nav = true;
-        self.wide = true;
         self
     }
 }
@@ -304,27 +295,6 @@ pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -
         .inner;
     ui.add_space(4.0);
     out
-}
-
-/// The dark column the menu sits on.
-pub fn sidebar_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(SIDEBAR)
-        .stroke(Stroke::new(1.0, BORDER))
-        .inner_margin(8.0)
-}
-
-/// The app name at the top of the menu.
-pub fn brand(ui: &mut Ui) {
-    ui.add_space(2.0);
-    ui.label(caps("TelCo", 20.0).strong().color(Color32::from_rgb(0x00, 0x3E, 0x7E)));
-    ui.add_space(4.0);
-}
-
-/// Small caption above a group of menu entries.
-pub fn nav_title(ui: &mut Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(caps(text, 12.0).strong().color(MUTED));
 }
 
 /// A quiet blue panel for hints and quick choices.

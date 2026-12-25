@@ -1,6 +1,9 @@
 //! The egui interface. All persistent state changes go through [`telco_core::Command`].
 
+mod activity;
+mod router_dialog;
 mod screens;
+mod shell;
 mod skin;
 
 use std::collections::HashMap;
@@ -18,15 +21,18 @@ use telco_update::{Config, Updater, UreqHttp};
 
 /// Key under which eframe stores the persisted [`State`].
 const STORAGE_KEY: &str = "telco.state";
+/// Every menu of the menu bar is this wide.
+const MENU_WIDTH: f32 = 300.0;
 /// How often the status refreshes itself while its screen is open.
 const AUTO_REFRESH: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    Routers,
     Scan,
     Status,
     Wireguard,
+    WgDeploy,
+    Log,
 }
 
 /// What needs a password.
@@ -53,6 +59,8 @@ enum Msg {
     Scan(Result<(Vec<(Ipv4Addr, String)>, telco_router::scan::Method), String>),
     Status {
         host: String,
+        /// An automatic refresh: only its failures are logged.
+        quiet: bool,
         result: Result<Done<Status>, telco_router::Error>,
     },
     Import {
@@ -82,8 +90,7 @@ pub struct TelcoApp {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     // screens
-    manual_host: String,
-    manual_user: String,
+    router_dialog: Option<router_dialog::RouterDialog>,
     scan: screens::ScanUi,
     status: Job<Status>,
     /// The last status that arrived, with its router: it stays on screen while the next one loads.
@@ -94,6 +101,10 @@ pub struct TelcoApp {
     /// Set by a screen that wants the active router contacted once (e.g. after adding it).
     probe_after_frame: bool,
     wg: screens::WgUi,
+    /// Everything done with a router, for the log page.
+    activity: Vec<activity::Entry>,
+    /// The next status request is the timer's, not the user's.
+    status_auto: bool,
     /// The update version the user declined in this session; it is not offered again until the next start.
     update_declined: Option<String>,
     /// The user pressed "Aktualisieren", so a failure is worth showing.
@@ -114,13 +125,12 @@ impl TelcoApp {
         Self {
             state,
             updater,
-            screen: Screen::Routers,
+            screen: Screen::Status,
             passwords: HashMap::new(),
             prompt: None,
             tx,
             rx,
-            manual_host: String::new(),
-            manual_user: "admin".into(),
+            router_dialog: None,
             scan,
             status: Job::Idle,
             status_shown: None,
@@ -128,6 +138,8 @@ impl TelcoApp {
             auto_refresh: true,
             probe_after_frame: false,
             wg: screens::WgUi::default(),
+            activity: Vec::new(),
+            status_auto: false,
             update_declined: None,
             update_accepted: false,
         }
@@ -201,16 +213,22 @@ impl TelcoApp {
         let host = router.host.clone();
         match action {
             Action::Probe => {
+                self.note(&host, "Anmeldung", activity::Outcome::Info);
                 self.spawn(ctx, move || Msg::Probe {
                     host,
                     result: run_session(&target, &password, |_| Ok(())),
                 });
             }
             Action::Status => {
+                let quiet = std::mem::take(&mut self.status_auto);
+                if !quiet {
+                    self.note(&host, "Status abrufen", activity::Outcome::Info);
+                }
                 self.status = Job::Running;
                 self.status_requested = Some(Instant::now());
                 self.spawn(ctx, move || Msg::Status {
                     host,
+                    quiet,
                     result: run_session(&target, &password, ops::fetch_status),
                 });
             }
@@ -219,6 +237,7 @@ impl TelcoApp {
                 else {
                     return;
                 };
+                self.note(&host, format!("WireGuard '{name}' einspielen"), activity::Outcome::Info);
                 self.wg.result = Job::Running;
                 self.spawn(ctx, move || Msg::Import {
                     host,
@@ -240,6 +259,19 @@ impl TelcoApp {
                     self.scan.local_subnets = list;
                 }
                 Msg::Scan(result) => {
+                    let target = self.scan.last_run.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+                    match &result {
+                        Ok((found, _)) => self.note(
+                            "",
+                            format!("Scan {target}: {} Router gefunden", found.len()),
+                            activity::Outcome::Ok,
+                        ),
+                        Err(why) => self.note(
+                            "",
+                            format!("Scan {target} fehlgeschlagen: {why}"),
+                            activity::Outcome::Failed,
+                        ),
+                    }
                     if let (Ok((found, _)), Some((target, count))) = (&result, self.scan.last_run.take()) {
                         commands.push(Command::RecordScan(telco_core::ScanRecord {
                             target,
@@ -261,11 +293,16 @@ impl TelcoApp {
                 Msg::File(None) => {}
                 Msg::Probe { host, result } => {
                     // A failure is not shown here: the first real action reports it.
-                    let _ = self.settle(&host, result, commands);
+                    if self.settle(&host, result, commands).is_ok() {
+                        self.note(&host, "Angemeldet", activity::Outcome::Ok);
+                    }
                 }
-                Msg::Status { host, result } => {
+                Msg::Status { host, quiet, result } => {
                     self.status = match self.settle(&host, result, commands) {
                         Ok(status) => {
+                            if !quiet {
+                                self.note(&host, "Status abgerufen", activity::Outcome::Ok);
+                            }
                             self.status_shown = Some((host.clone(), status.clone()));
                             Job::Done(status)
                         }
@@ -274,11 +311,19 @@ impl TelcoApp {
                 }
                 Msg::Import { host, result } => {
                     self.wg.result = match self.settle(&host, result, commands) {
-                        Ok(()) => Job::Done(format!(
-                            "'{}' mit {} Peer(s) auf dem Router eingespielt.",
-                            self.wg.instance,
-                            self.wg.peer_count()
-                        )),
+                        Ok(()) => {
+                            let text = format!(
+                                "WireGuard '{}' mit {} Peer(s) eingespielt",
+                                self.wg.instance,
+                                self.wg.peer_count()
+                            );
+                            self.note(&host, text, activity::Outcome::Ok);
+                            Job::Done(format!(
+                                "'{}' mit {} Peer(s) auf dem Router eingespielt.",
+                                self.wg.instance,
+                                self.wg.peer_count()
+                            ))
+                        }
                         Err(why) => Job::Failed(why),
                     };
                 }
@@ -307,6 +352,7 @@ impl TelcoApp {
                 if matches!(e, telco_router::Error::Login(_)) {
                     self.passwords.remove(host);
                 }
+                self.note(host, format!("Fehlgeschlagen: {e}"), activity::Outcome::Failed);
                 Err(e.to_string())
             }
         }
@@ -325,10 +371,9 @@ impl TelcoApp {
         egui::Panel::bottom("active-router")
             .frame(skin::statusbar_frame())
             .show(ui, |ui| self.show_active_router(ui));
-        egui::Panel::left("menu")
-            .frame(skin::sidebar_frame())
-            .resizable(false)
-            .show(ui, |ui| self.show_menu(ui));
+        egui::Panel::top("ribbon")
+            .frame(skin::menubar_frame())
+            .show(ui, |ui| self.show_ribbon(ui));
         // After the side menu, so the banner only spans the page and the menu keeps its full height.
         if self.screen == Screen::Scan {
             egui::Panel::top("scan-banner")
@@ -346,21 +391,21 @@ impl TelcoApp {
                 skin::card(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     match self.screen {
-                        Screen::Routers => self.show_routers(ui, &mut commands),
                         Screen::Scan => {}
                         Screen::Status => self.show_status(ui),
                         Screen::Wireguard => self.show_wireguard(ui),
+                        Screen::WgDeploy => self.show_wg_deploy(ui),
+                        Screen::Log => self.show_log(ui),
                     }
                 });
             });
+        self.show_router_dialog(ui.ctx(), &mut commands);
         self.show_password_prompt(ui.ctx());
         if self.prompt.is_none() {
             self.show_update_popup(ui.ctx());
         }
 
-        for command in commands {
-            self.state.apply(command);
-        }
+        self.apply_commands(commands);
         // After the commands: the router just added is the active one now.
         if std::mem::take(&mut self.probe_after_frame) {
             self.request(Action::Probe, &ui.ctx().clone());
@@ -379,46 +424,29 @@ impl TelcoApp {
         }
     }
 
-    fn show_menu(&mut self, ui: &mut egui::Ui) {
-        ui.set_min_width(200.0);
-        skin::brand(ui);
-        skin::nav_title(ui, "Router-Verwaltung");
-        let ctx = ui.ctx().clone();
-        for (screen, name) in [(Screen::Routers, "Gemerkte Router"), (Screen::Scan, "Netzwerk scannen")] {
-            if ui
-                .add(skin::button(name).selected(self.screen == screen).nav())
-                .clicked()
-            {
-                self.go(screen, &ctx);
-            }
-        }
-        ui.add_space(8.0);
-        skin::nav_title(ui, "Router-Befehle");
-        for (screen, name) in [(Screen::Status, "Status"), (Screen::Wireguard, "WireGuard importieren")] {
-            if ui
-                .add(skin::button(name).selected(self.screen == screen).nav())
-                .clicked()
-            {
-                self.go(screen, &ctx);
-            }
-        }
-    }
-
     /// The classic menu bar: file, go to, help.
     fn show_menubar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("Datei", |ui| {
+                ui.set_width(MENU_WIDTH);
                 if ui.button("Beenden").clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
             ui.menu_button("Gehe zu", |ui| {
+                ui.set_width(MENU_WIDTH);
+                if ui.button("Router verwalten…").clicked() {
+                    self.open_router_dialog();
+                    ui.close();
+                }
+                ui.separator();
                 for (screen, name) in [
-                    (Screen::Routers, "Gemerkte Router"),
                     (Screen::Scan, "Netzwerk scannen"),
                     (Screen::Status, "Status"),
                     (Screen::Wireguard, "WireGuard importieren"),
+                    (Screen::WgDeploy, "WireGuard aufspielen"),
+                    (Screen::Log, "Log"),
                 ] {
                     if ui.selectable_label(self.screen == screen, name).clicked() {
                         self.go(screen, &ctx);
@@ -426,9 +454,13 @@ impl TelcoApp {
                 }
             });
             ui.menu_button("Hilfe", |ui| {
+                ui.set_width(MENU_WIDTH);
                 ui.label(format!("TelCo {}", telco_core::version()));
                 self.show_update_menu(ui);
             });
+            if cfg!(debug_assertions) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), shell::show_debug_sign);
+            }
         });
     }
 
@@ -445,7 +477,7 @@ impl TelcoApp {
                 skin::GREEN,
             ),
             None => (
-                "Kein Router ausgewählt — unter 'Gemerkte Router' oder 'Netzwerk scannen' einen wählen.".to_owned(),
+                "Kein Router ausgewählt — über 'Router' oder 'Netzwerk scannen' einen wählen.".to_owned(),
                 skin::AMBER,
             ),
         };
@@ -637,6 +669,11 @@ impl TelcoApp {
 
 impl eframe::App for TelcoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The program draws its own title bar; tests draw `show` alone, without it.
+        egui::Panel::top("title_bar")
+            .frame(egui::Frame::new())
+            .exact_size(shell::TITLE_BAR_HEIGHT)
+            .show(ui, |ui| self.show_title_bar(ui));
         self.show(ui);
     }
 

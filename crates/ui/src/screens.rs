@@ -9,7 +9,7 @@ use telco_core::wireguard::{WgConf, parse_conf, validate_interface_name};
 use telco_core::{Command, RouterEntry, State};
 
 use crate::skin::{self, UiExt};
-use crate::{AUTO_REFRESH, Action, Job, Msg, TelcoApp};
+use crate::{AUTO_REFRESH, Action, Job, Msg, Screen, TelcoApp};
 
 /// Counts offered as buttons next to the count field.
 /// The blue panel: what can be typed into the field, as plain examples (not buttons).
@@ -206,85 +206,6 @@ fn value(block: &telco_core::wireguard::Block, key: &str) -> String {
 }
 
 impl TelcoApp {
-    pub(crate) fn show_routers(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
-        skin::heading(ui, "Gemerkte Router");
-        hint(
-            ui,
-            "Router auswählen, der für alle Aktionen gilt. Passwörter werden nie gespeichert.",
-        );
-
-        let mut routers: Vec<&RouterEntry> = self.state.routers.iter().collect();
-        routers.sort_by(|a, b| b.last_connected.cmp(&a.last_connected));
-        if routers.is_empty() {
-            ui.label("Noch kein Router. Unter 'Netzwerk scannen' suchen oder unten von Hand hinzufügen.");
-        }
-        data_table(
-            ui,
-            "routers",
-            (ui.available_height() - 190.0).max(110.0),
-            &["IP", "User", "Gerät", "MAC", ""],
-            routers.len(),
-            |mut row, index| {
-                let r = &routers[index];
-                let active = self.state.active_host.as_deref() == Some(r.host.as_str());
-                row.col(|ui| {
-                    ui.label(&r.host);
-                });
-                row.col(|ui| {
-                    ui.label(&r.username);
-                });
-                row.col(|ui| {
-                    ui.label(r.device_name.as_deref().unwrap_or("?"));
-                });
-                row.col(|ui| {
-                    ui.label(r.mac.as_deref().unwrap_or("?"));
-                });
-                row.col(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    // The active router cannot be activated again.
-                    if ui
-                        .add_enabled(
-                            !active,
-                            skin::button(if active { "Ausgewählt" } else { "Auswählen" }).selected(active),
-                        )
-                        .clicked()
-                    {
-                        commands.push(Command::SelectRouter(r.host.clone()));
-                    }
-                    if ui.skin_button("Entfernen").clicked() {
-                        commands.push(Command::RemoveRouter(r.host.clone()));
-                    }
-                });
-            },
-        );
-
-        ui.add_space(8.0);
-        skin::section(ui, "Von Hand hinzufügen", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let label = ui.label("IP / Host");
-                ui.add(egui::TextEdit::singleline(&mut self.manual_host).desired_width(180.0))
-                    .labelled_by(label.id);
-                let label = ui.label("Benutzer");
-                ui.add(egui::TextEdit::singleline(&mut self.manual_user).desired_width(140.0))
-                    .labelled_by(label.id);
-                let host = self.manual_host.trim().to_owned();
-                if ui
-                    .add_enabled(!host.is_empty(), skin::button("Hinzufügen").primary())
-                    .clicked()
-                {
-                    let user = if self.manual_user.trim().is_empty() {
-                        "admin"
-                    } else {
-                        self.manual_user.trim()
-                    };
-                    commands.push(Command::UpsertRouter(RouterEntry::new(&host, user, None)));
-                    commands.push(Command::SelectRouter(host));
-                    self.manual_host.clear();
-                }
-            });
-        });
-    }
-
     pub(crate) fn open_scan(&mut self, ctx: &egui::Context) {
         self.spawn(ctx, || Msg::Subnets(telco_router::scan::local_subnets()));
     }
@@ -611,6 +532,7 @@ impl TelcoApp {
                 .is_some_and(|r| self.passwords.contains_key(&r.host))
             && self.status_requested.is_none_or(|t| t.elapsed() >= AUTO_REFRESH);
         if !running && (f5 || due) {
+            self.status_auto = due && !f5;
             self.request(Action::Status, &ctx);
         }
         if self.auto_refresh {
@@ -638,16 +560,13 @@ impl TelcoApp {
         }
     }
 
+    /// Import page: reads a `.conf` and shows every setting of the tunnel. Touches no router.
     pub(crate) fn show_wireguard(&mut self, ui: &mut egui::Ui) {
         skin::heading(ui, "WireGuard importieren");
         hint(
             ui,
-            "Eine .conf-Datei (wg-quick) als Interface und Peers auf den Router einspielen. Ein vorhandener Tunnel-Name wird nie überschrieben.",
+            "Eine .conf-Datei (wg-quick) laden und alle Einstellungen des Tunnels prüfen. Aufs Gerät kommt sie erst unter „WireGuard aufspielen“.",
         );
-        if self.state.active_router().is_none() {
-            ui.label("Kein Router ausgewählt.");
-            return;
-        }
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let label = ui.label("Datei");
@@ -672,7 +591,40 @@ impl TelcoApp {
         if let Some(why) = &self.wg.error {
             error_label(ui, why);
         }
-        let Some(conf) = self.wg.conf.clone() else { return };
+        let Some(conf) = self.wg.conf.clone() else {
+            ui.add_space(6.0);
+            ui.label("Noch keine Datei geladen.");
+            return;
+        };
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            show_conf_preview(ui, &conf);
+            ui.add_space(8.0);
+            if ui.skin_button("Weiter zu „WireGuard aufspielen“").clicked() {
+                self.go(Screen::WgDeploy, &ctx);
+            }
+        });
+    }
+
+    /// Deploy page: puts the imported tunnel onto the active router.
+    pub(crate) fn show_wg_deploy(&mut self, ui: &mut egui::Ui) {
+        skin::heading(ui, "WireGuard aufspielen");
+        hint(
+            ui,
+            "Den importierten Tunnel als Interface und Peers auf den Router einspielen. Ein vorhandener Tunnel-Name wird nie überschrieben.",
+        );
+        if self.state.active_router().is_none() {
+            ui.label("Kein Router ausgewählt.");
+            return;
+        }
+        let Some(conf) = self.wg.conf.clone() else {
+            ui.label("Noch keine Konfiguration importiert. Lade sie zuerst unter „WireGuard importieren“.");
+            let ctx = ui.ctx().clone();
+            if ui.skin_button("Zu „WireGuard importieren“").clicked() {
+                self.go(Screen::Wireguard, &ctx);
+            }
+            return;
+        };
+        let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             show_conf_preview(ui, &conf);
             ui.separator();
@@ -714,45 +666,74 @@ impl TelcoApp {
     }
 }
 
-fn show_conf_preview(ui: &mut egui::Ui, conf: &WgConf) {
-    skin::section(ui, "Interface", |ui| {
-        egui::Grid::new("wg-iface").num_columns(2).show(ui, |ui| {
-            let i = &conf.interface;
-            for (label, text) in [
-                ("PrivateKey", "gesetzt".to_owned()),
-                ("Address", value(i, "address")),
-                ("ListenPort", value(i, "listenport")),
-                ("DNS", value(i, "dns")),
-            ] {
-                ui.label(label);
-                ui.label(text);
+/// Known keys in the order they are shown, with their wg-quick spelling. Anything else in the file
+/// follows below them, so no setting of the tunnel is hidden.
+const IFACE_KEYS: [(&str, &str); 4] = [
+    ("address", "Address"),
+    ("listenport", "ListenPort"),
+    ("dns", "DNS"),
+    ("mtu", "MTU"),
+];
+const PEER_KEYS: [(&str, &str); 4] = [
+    ("endpoint", "Endpoint"),
+    ("allowedips", "AllowedIPs"),
+    ("persistentkeepalive", "PersistentKeepalive"),
+    ("publickey", "PublicKey"),
+];
+/// Keys shown after the known ones; the values are shown in full.
+const SECRET_KEYS: [&str; 2] = ["privatekey", "presharedkey"];
+
+/// One block as a table: the known keys first (with "-" if missing), then every other key of the file.
+fn show_block(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    block: &telco_core::wireguard::Block,
+    known: &[(&str, &str)],
+    secrets: &[(&str, &str)],
+) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([24.0, 6.0])
+        .striped(true)
+        .show(ui, |ui| {
+            let row = |ui: &mut egui::Ui, label: &str, text: String| {
+                ui.label(RichText::new(label).strong());
+                ui.add(egui::Label::new(text).wrap());
                 ui.end_row();
+            };
+            for (key, label) in known {
+                row(ui, label, value(block, key));
+            }
+            for (key, label) in secrets {
+                row(ui, label, value(block, key));
+            }
+            let shown = |k: &str| known.iter().any(|(n, _)| *n == k) || SECRET_KEYS.contains(&k);
+            for (key, text) in block.iter().filter(|(k, _)| !shown(k)) {
+                row(ui, key, text.clone());
             }
         });
+}
+
+fn show_conf_preview(ui: &mut egui::Ui, conf: &WgConf) {
+    skin::section(ui, "Interface", |ui| {
+        show_block(
+            ui,
+            "wg-iface",
+            &conf.interface,
+            &IFACE_KEYS,
+            &[("privatekey", "PrivateKey")],
+        );
     });
     for (n, peer) in conf.peers.iter().enumerate() {
         ui.add_space(6.0);
         skin::section(ui, &format!("Peer {}", n + 1), |ui| {
-            egui::Grid::new(("wg-peer", n)).num_columns(2).show(ui, |ui| {
-                for (label, text) in [
-                    ("PublicKey", value(peer, "publickey")),
-                    ("AllowedIPs", value(peer, "allowedips")),
-                    ("Endpoint", value(peer, "endpoint")),
-                    ("PersistentKeepalive", value(peer, "persistentkeepalive")),
-                    (
-                        "PresharedKey",
-                        if peer.get("presharedkey").is_some_and(|k| !k.is_empty()) {
-                            "gesetzt".into()
-                        } else {
-                            "-".into()
-                        },
-                    ),
-                ] {
-                    ui.label(label);
-                    ui.label(text);
-                    ui.end_row();
-                }
-            });
+            show_block(
+                ui,
+                ("wg-peer", n),
+                peer,
+                &PEER_KEYS,
+                &[("presharedkey", "PresharedKey")],
+            );
         });
     }
 }

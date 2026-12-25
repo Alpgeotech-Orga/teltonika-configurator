@@ -405,3 +405,74 @@ mod arp {
         }
     }
 }
+
+/// What a ping test found out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PingReport {
+    pub sent: u32,
+    pub received: u32,
+    /// Mean answer time of the pings that came back.
+    pub average_ms: Option<f32>,
+}
+
+/// The answer time in a line of `ping` output ("Zeit=2ms", "time=0.52 ms", "Zeit<1ms"), whatever
+/// the language of the system.
+pub fn parse_ping_time(output: &str) -> Option<f32> {
+    let line = output.lines().find(|l| l.contains("TTL") || l.contains("ttl"))?;
+    let before = &line[..line.find("ms")?];
+    let at = before.rfind(['=', '<'])?;
+    before[at + 1..].trim().replace(',', ".").parse().ok()
+}
+
+/// Pings `host` `count` times, one after the other, with the system's `ping`. Fails only for a
+/// name that cannot be a host.
+pub fn ping_host(host: &str, count: u32) -> Result<PingReport, String> {
+    let host = host.trim();
+    if host.is_empty() || host.starts_with('-') || host.contains(char::is_whitespace) {
+        return Err("Das ist keine gültige Adresse.".into());
+    }
+    let (mut received, mut total) = (0, 0.0_f32);
+    for _ in 0..count {
+        let mut cmd = command("ping");
+        if cfg!(windows) {
+            cmd.args(["-n", "1", "-w", "1000"]);
+        } else {
+            cmd.args(["-c", "1", "-W", "1"]);
+        }
+        let Ok(out) = cmd.arg(host).stderr(Stdio::null()).output() else {
+            return Err("Das Programm 'ping' lässt sich nicht starten.".into());
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        if out.status.success() {
+            received += 1;
+            total += parse_ping_time(&text).unwrap_or(0.0);
+        }
+    }
+    Ok(PingReport {
+        sent: count,
+        received,
+        average_ms: (received > 0).then(|| total / received as f32),
+    })
+}
+
+#[cfg(test)]
+mod ping_tests {
+    use super::parse_ping_time;
+
+    #[test]
+    fn reads_the_time_in_any_language() {
+        assert_eq!(
+            parse_ping_time("Antwort von 192.168.1.1: Bytes=32 Zeit=2ms TTL=64"),
+            Some(2.0)
+        );
+        assert_eq!(
+            parse_ping_time("Reply from 10.0.0.1: bytes=32 time<1ms TTL=64"),
+            Some(1.0)
+        );
+        assert_eq!(
+            parse_ping_time("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=0.52 ms"),
+            Some(0.52)
+        );
+        assert_eq!(parse_ping_time("Zielhost nicht erreichbar."), None);
+    }
+}
